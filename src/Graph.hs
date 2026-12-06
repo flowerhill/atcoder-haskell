@@ -3,7 +3,6 @@
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
-{-# OPTIONS_GHC -Wno-incomplete-uni-patterns #-}
 {-# OPTIONS_GHC -Wno-name-shadowing #-}
 
 module Graph where
@@ -48,47 +47,48 @@ import qualified Data.Set as S
 -- グラフ構築関数（汎用化版）
 -- =============================================================================
 
--- | 重みなしグラフ構築（有向グラフ）
+-- | 重みなしグラフ構築（有向グラフ）。辺 (u, v) は u → v。
 --
--- >>> buildG (1,3) [[1,2],[2,3]] ! 1
+-- >>> buildG (1,3) [(1,2),(2,3)] ! 1
 -- [2]
--- >>> buildG (1,3) [[1,2],[2,3]] ! 3
+-- >>> buildG (1,3) [(1,2),(2,3)] ! 3
 -- []
 {-# INLINE buildG #-}
-buildG :: forall a. (Ix a) => (a, a) -> [[a]] -> Array a [a]
-buildG bnds edges = accumArray (flip (:)) [] bnds edges'
-  where
-    edges' = concatMap (\[u, v] -> [(u, v)]) edges
+buildG :: forall a. (Ix a) => (a, a) -> [(a, a)] -> Array a [a]
+buildG = accumArray (flip (:)) []
 
 -- | 重みなしグラフ構築（無向グラフ）
 --
--- >>> buildG2 (1,3) [[1,2],[2,3]] ! 2
+-- >>> buildG2 (1,3) [(1,2),(2,3)] ! 2
 -- [3,1]
 {-# INLINE buildG2 #-}
-buildG2 :: forall a. (Ix a) => (a, a) -> [[a]] -> Array a [a]
+buildG2 :: forall a. (Ix a) => (a, a) -> [(a, a)] -> Array a [a]
 buildG2 bnds edges = accumArray (flip (:)) [] bnds edges'
   where
-    edges' = concatMap (\[u, v] -> [(u, v), (v, u)]) edges
+    edges' = concatMap (\(u, v) -> [(u, v), (v, u)]) edges
 
--- | 重みつきグラフ構築（有向グラフ）
+-- | 重みつきグラフ構築（有向グラフ）。辺 (u, v, w) は重み w の u → v。
+-- 重みの型 w は頂点の型 a と独立に選べる（グリッド頂点 + Int 重み、Int 頂点 + Double 重みなど）。
 --
--- >>> buildGW (1,3) [[1,2,5],[2,3,3]] ! 1
+-- >>> buildGW (1,3) [(1,2,5),(2,3,3)] ! 1
 -- [(2,5)]
+-- >>> buildGW ((0,0),(0,1)) [((0,0),(0,1),2.5 :: Double)] ! (0,0)
+-- [((0,1),2.5)]
 {-# INLINE buildGW #-}
-buildGW :: forall a. (Ix a) => (a, a) -> [[a]] -> Array a [(a, a)]
+buildGW :: forall a w. (Ix a) => (a, a) -> [(a, a, w)] -> Array a [(a, w)]
 buildGW bnds edges = accumArray (flip (:)) [] bnds edges'
   where
-    edges' = concatMap (\[u, v, w] -> [(u, (v, w))]) edges
+    edges' = [(u, (v, w)) | (u, v, w) <- edges]
 
--- | 重みつきグラフ構築（無向グラフ）
+-- | 重みつきグラフ構築（無向グラフ）。重みの型 w は頂点の型 a と独立。
 --
--- >>> buildGW2 (1,3) [[1,2,5],[2,3,3]] ! 2
+-- >>> buildGW2 (1,3) [(1,2,5),(2,3,3)] ! 2
 -- [(3,3),(1,5)]
 {-# INLINE buildGW2 #-}
-buildGW2 :: forall a. (Ix a) => (a, a) -> [[a]] -> Array a [(a, a)]
+buildGW2 :: forall a w. (Ix a) => (a, a) -> [(a, a, w)] -> Array a [(a, w)]
 buildGW2 bnds edges = accumArray (flip (:)) [] bnds edges'
   where
-    edges' = concatMap (\[u, v, w] -> [(u, (v, w)), (v, (u, w))]) edges
+    edges' = concatMap (\(u, v, w) -> [(u, (v, w)), (v, (u, w))]) edges
 
 -- =============================================================================
 -- BFS系関数（Data.Sequence版）
@@ -777,7 +777,7 @@ isConnected bnds getNext u v
 
 -- | Array版：連結成分数（DFS）
 --
--- >>> countComponentsArrayDFS (buildG2 (1,4) [[1,2],[3,4]])
+-- >>> countComponentsArrayDFS (buildG2 (1,4) [(1,2),(3,4)])
 -- 2
 {-# INLINE countComponentsArrayDFS #-}
 countComponentsArrayDFS :: forall a. (Ix a) => Array a [a] -> Int
@@ -788,7 +788,7 @@ countComponentsArrayDFS graph =
 
 -- | Array版：連結成分数（BFS）
 --
--- >>> countComponentsArrayBFS (buildG2 (1,4) [[1,2],[3,4]])
+-- >>> countComponentsArrayBFS (buildG2 (1,4) [(1,2),(3,4)])
 -- 2
 {-# INLINE countComponentsArrayBFS #-}
 countComponentsArrayBFS :: forall a. (Ix a) => Array a [a] -> Int
@@ -799,7 +799,7 @@ countComponentsArrayBFS graph =
 
 -- | Array版：連結成分リスト
 --
--- >>> map length $ getComponentsArray (buildG2 (1,4) [[1,2],[3,4]])
+-- >>> map length $ getComponentsArray (buildG2 (1,4) [(1,2),(3,4)])
 -- [2,2]
 {-# INLINE getComponentsArray #-}
 getComponentsArray :: forall a. (Ix a) => Array a [a] -> [[a]]
@@ -1138,33 +1138,33 @@ sccPairCountFromAdj :: (Int, Int) -> (Int -> [Int]) -> Integer
 sccPairCountFromAdj bnds getNext =
   sum [k * (k - 1) `div` 2 | s <- sccFromAdj bnds getNext, let k = toInteger (length s)]
 
--- | 辺リスト [[from, to]] から強連結成分を求める（頂点は 1..n）
+-- | 辺リスト [(from, to)] から強連結成分を求める（頂点は 1..n）
 --
--- >>> sccG 3 [[1,2],[2,3],[3,1]]
+-- >>> sccG 3 [(1,2),(2,3),(3,1)]
 -- [[2,3,1]]
-sccG :: Int -> [[Int]] -> [[Int]]
+sccG :: Int -> [(Int, Int)] -> [[Int]]
 sccG n edges = sccFromAdj (1, n) (adj !)
   where
     adj :: Array Int [Int]
-    adj = accumArray (flip (:)) [] (1, n) [(a, b) | [a, b] <- edges]
+    adj = buildG (1, n) edges
 
 -- | 辺リストから各 SCC のサイズ
 --
--- >>> sccSizes 3 [[1,2],[2,3],[3,1]]
+-- >>> sccSizes 3 [(1,2),(2,3),(3,1)]
 -- [3]
-sccSizes :: Int -> [[Int]] -> [Int]
+sccSizes :: Int -> [(Int, Int)] -> [Int]
 sccSizes n edges = map length (sccG n edges)
 
 -- | 辺リストから互いに到達可能なペア数
 --
--- >>> sccPairCount 3 [[1,2],[2,3],[3,1]]
+-- >>> sccPairCount 3 [(1,2),(2,3),(3,1)]
 -- 3
-sccPairCount :: Int -> [[Int]] -> Integer
+sccPairCount :: Int -> [(Int, Int)] -> Integer
 sccPairCount n edges = sum [k * (k - 1) `div` 2 | s <- sccG n edges, let k = toInteger (length s)]
 
 -- | Array版: 有向グラフの強連結成分を求める
 --
--- >>> length $ sccArray (buildG (1,3) [[1,2],[2,3],[3,1]])
+-- >>> length $ sccArray (buildG (1,3) [(1,2),(2,3),(3,1)])
 -- 1
 sccArray :: Array Int [Int] -> [[Int]]
 sccArray graph = sccFromAdj (bounds graph) (graph !)
@@ -1222,7 +1222,7 @@ subtreeSizes bnds getNext root = runSTUArray do
 -- | 根付き木の各頂点の部分木サイズを求める（Array版）
 --
 -- >>> import Data.Array.Unboxed ((!))
--- >>> subtreeSizesArray (buildG2 (1,3) [[1,2],[1,3]]) 1 ! 1
+-- >>> subtreeSizesArray (buildG2 (1,3) [(1,2),(1,3)]) 1 ! 1
 -- 3
 subtreeSizesArray :: Array Int [Int] -> Int -> UArray Int Int
 subtreeSizesArray graph = subtreeSizes (bounds graph) (graph !)
@@ -1244,11 +1244,11 @@ subtreeSizesArray graph = subtreeSizes (bounds graph) (graph !)
 --   有向グラフや非連結なグラフを渡すと未到達の頂点が残り、
 --   黙って一部だけの答えを返してしまうので error で落とす。
 --
--- >>> treeDiameter (buildG2 (1,3) [[1,2],[2,3]])
+-- >>> treeDiameter (buildG2 (1,3) [(1,2),(2,3)])
 -- (2,(3,1))
--- >>> fst (treeDiameter (buildG2 (1,4) [[1,2],[1,3],[1,4]]))
+-- >>> fst (treeDiameter (buildG2 (1,4) [(1,2),(1,3),(1,4)]))
 -- 2
--- >>> fst (treeDiameter (buildG2 (1,10) [[1,2],[1,3],[2,4],[4,5],[4,6],[3,7],[7,8],[8,9],[8,10]]))
+-- >>> fst (treeDiameter (buildG2 (1,10) [(1,2),(1,3),(2,4),(4,5),(4,6),(3,7),(7,8),(8,9),(8,10)]))
 -- 7
 --
 -- 頂点が1個だけの木は直径0（通る頂点は1個）:
@@ -1286,7 +1286,7 @@ treeDiameter graph = (d, (u, v))
 --   ※ チェーン状の木（深さ N）でスタック溢れの可能性あり
 --     → +RTS -K1G で回避、または treeDPBFS を使う
 --
--- >>> treeDFS (buildG2 (1,4) [[1,2],[1,3],[3,4]]) 1 (const 1) (+)
+-- >>> treeDFS (buildG2 (1,4) [(1,2),(1,3),(3,4)]) 1 (const 1) (+)
 -- 4
 {-# INLINE treeDFS #-}
 treeDFS :: Array Int [Int] -> Int -> (Int -> a) -> (a -> a -> a) -> a
@@ -1299,9 +1299,9 @@ treeDFS graph root initState merge = go (-1) root
 --   O(N) 時間・空間。チェーン状の木でも安全。
 --   返り値は Array なので dp ! v で各頂点の結果を取得可能。
 --
--- >>> treeDPBFS (buildG2 (1,4) [[1,2],[1,3],[3,4]]) 1 (const 1) (+) ! 1
+-- >>> treeDPBFS (buildG2 (1,4) [(1,2),(1,3),(3,4)]) 1 (const 1) (+) ! 1
 -- 4
--- >>> treeDPBFS (buildG2 (1,4) [[1,2],[1,3],[3,4]]) 1 (const 1) (+) ! 3
+-- >>> treeDPBFS (buildG2 (1,4) [(1,2),(1,3),(3,4)]) 1 (const 1) (+) ! 3
 -- 2
 {-# INLINE treeDPBFS #-}
 treeDPBFS :: Array Int [Int] -> Int -> (Int -> a) -> (a -> a -> a) -> Array Int a
@@ -1405,7 +1405,7 @@ type Dist = IM.IntMap Int
 -- | Dijkstra（immutable版・重いため主に教育用）
 --
 -- >>> import qualified Data.IntMap.Strict as IM
--- >>> let g = buildGW (1,3) [[1,2,5],[2,3,3]]
+-- >>> let g = buildGW (1,3) [(1,2,5),(2,3,3)]
 -- >>> IM.lookup 3 (dijkstra g 1 3)
 -- Just 8
 dijkstra :: WGraph -> Vertex -> Int -> Dist
