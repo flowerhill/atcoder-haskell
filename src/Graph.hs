@@ -38,7 +38,7 @@ import Data.Foldable.Extra (toList)
 import qualified Data.Heap as H
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
-import Data.List (elemIndex, foldl')
+import Data.List (elemIndex, foldl', unfoldr)
 import Data.List.Extra (chunksOf, maximumOn)
 import Data.STRef (modifySTRef', newSTRef, readSTRef, writeSTRef)
 import qualified Data.Sequence as Seq
@@ -317,6 +317,51 @@ bfsRestorePath bnds getNext start isGoal = runST $ do
             let path' = v : path
             loop vs (reverse [(n, path') | n <- ns] ++ nxt)
   loop [(start, [])] []
+
+-- | BFS 木の親・単始点版（mutable）。根と未到達の頂点は Nothing。
+--
+-- 全頂点への最短経路をまとめて復元したいとき向け（経路 1 本だけなら bfsRestorePath）。
+-- pathToRoot と組み合わせて使う。有向グラフ・グリッドでも使える。
+--
+-- >>> import Data.Array.IArray ((!), elems)
+-- >>> let par = bfsParent (1,5) (\x -> case x of 1 -> [2,3]; 2 -> [4]; 3 -> [4]; 4 -> [5]; _ -> []) 1
+-- >>> elems par
+-- [Nothing,Just 1,Just 1,Just 2,Just 4]
+-- >>> bfsParent (1,3) (\x -> case x of 1 -> [2]; _ -> []) 1 ! 3
+-- Nothing
+-- >>> bfsParent ((0,0),(1,1)) (\(r,c) -> [(r,c+1),(r+1,c)]) (0,0) ! (1,1)
+-- Just (0,1)
+{-# INLINABLE bfsParent #-}
+bfsParent :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> Array a (Maybe a)
+bfsParent bnds getNext start = runSTArray $ do
+  parent <- newArray bnds Nothing
+  visited <- newArray bnds False :: ST s (STUArray s a Bool)
+  writeArray visited start True
+  let visit n = do
+        seen <- readArray visited n
+        if seen then return False else writeArray visited n True >> return True
+      -- 現在の層を前から処理し、次の層は逆順に溜める
+      loop [] [] = return parent
+      loop [] nxt = loop (reverse nxt) []
+      loop (v : vs) nxt = do
+        ns <- filterM visit (filter (inRange bnds) (getNext v))
+        forM_ ns $ \u -> writeArray parent u (Just v)
+        loop vs (reverse ns ++ nxt)
+  loop [start] []
+
+-- | 親配列をたどって v から根までの頂点列を返す（v が先頭、根が末尾）。
+-- v が未到達なら [v]。
+--
+-- >>> import Data.Array.IArray (listArray)
+-- >>> pathToRoot (listArray (1,3) [Nothing, Just 1, Just 2]) 3
+-- [3,2,1]
+-- >>> pathToRoot (listArray (1,3) [Nothing, Just 1, Just 2]) 1
+-- [1]
+-- >>> reverse $ pathToRoot (bfsParent (1,4) (\x -> [x - 1, x + 1]) 1) 4
+-- [1,2,3,4]
+{-# INLINE pathToRoot #-}
+pathToRoot :: (Ix a) => Array a (Maybe a) -> a -> [a]
+pathToRoot par = unfoldr (fmap (\x -> (x, par ! x))) . Just
 
 -- | 0-1 BFS
 --
