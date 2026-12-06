@@ -94,6 +94,15 @@ buildGW2 bnds edges = accumArray (flip (:)) [] bnds edges'
 -- BFS系関数（Data.Sequence版）
 -- =============================================================================
 
+-- 【INLINE ではなく INLINABLE にしている関数について】
+-- runST のループ内で getNext を呼ぶ関数（bfs / bfsMulti / bfsReach / bfsReachMulti /
+-- bfs01 / dfsReach / dfsReachMulti / dfsTree）は INLINE にしてはいけない。
+-- 呼び出し側にループごと展開されると、GHC の state hack がループ本体を「1 回しか
+-- 実行されない」とみなし、`let g = buildG2 ...; bfs bnds (g !) s` の g の定義を
+-- ループ内に押し込む。その結果、頂点を取り出すたびに隣接リストを作り直して
+-- O(N^2) になる（N = 10^5 の道で 10 秒超）。INLINABLE なら呼び出し側の型での
+-- 特殊化は効いたまま、本体は展開されないので g が共有される。
+
 -- | BFS 到達集合・単始点版（immutable）。
 --
 -- bounds が作れない頂点（盤面状態・文字列など）向け。
@@ -149,7 +158,7 @@ bfsImmutableMulti getNext initVisited initQueue = go initVisited (Seq.fromList i
 -- True
 -- >>> bfsReach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> [1]; 3 -> [1]; _ -> []) 1 ! 4
 -- False
-{-# INLINE bfsReach #-}
+{-# INLINABLE bfsReach #-}
 bfsReach :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> UArray a Bool
 bfsReach bnds getNext start = runSTUArray $ do
   visited <- newArray bnds False
@@ -180,7 +189,7 @@ bfsReach bnds getNext start = runSTUArray $ do
 -- True
 -- >>> bfsReachMulti (1,4) (\x -> []) [1] ! 2
 -- False
-{-# INLINE bfsReachMulti #-}
+{-# INLINABLE bfsReachMulti #-}
 bfsReachMulti :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Bool
 bfsReachMulti bnds getNext initNodes = runSTUArray $ do
   visited <- newArray bnds False
@@ -211,7 +220,7 @@ bfsReachMulti bnds getNext initNodes = runSTUArray $ do
 -- 3
 -- >>> bfs (1,4) (\x -> []) 1 ! 4
 -- -1
-{-# INLINE bfs #-}
+{-# INLINABLE bfs #-}
 bfs :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> UArray a Int
 bfs bnds getNext start = runSTUArray $ do
   distance <- newArray bnds (-1)
@@ -245,7 +254,7 @@ bfs bnds getNext start = runSTUArray $ do
 -- >>> import Data.Array.Unboxed ((!))
 -- >>> bfsMulti (1,4) (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) [1,3] ! 4
 -- 1
-{-# INLINE bfsMulti #-}
+{-# INLINABLE bfsMulti #-}
 bfsMulti :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Int
 bfsMulti bnds getNext starts = runSTUArray $ do
   distance <- newArray bnds (-1)
@@ -318,7 +327,7 @@ bfsRestorePath bnds getNext start isGoal = runST $ do
 -- 使用例:
 --   let dist = bfs01 nextStates (0, maxState) [start]
 --   where nextStates v = [(u, 0_or_1), ...]
-{-# INLINE bfs01 #-}
+{-# INLINABLE bfs01 #-}
 bfs01 :: forall a. (Ix a) => (a -> [(a, Int)]) -> (a, a) -> [a] -> UArray a Int
 bfs01 nextStates (lower, upper) v0s = runSTUArray $ do
   dist <- newArray (lower, upper) maxBound
@@ -392,7 +401,7 @@ dfsImmutableMulti getNext = go
 -- True
 -- >>> dfsReach (1,4) (\x -> case x of 1 -> [2]; 2 -> []; _ -> []) 1 ! 4
 -- False
-{-# INLINE dfsReach #-}
+{-# INLINABLE dfsReach #-}
 dfsReach :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> UArray a Bool
 dfsReach bnds getNext start = runSTUArray $ do
   visited <- newArray bnds False
@@ -421,7 +430,7 @@ dfsReach bnds getNext start = runSTUArray $ do
 -- True
 -- >>> dfsReachMulti (1,4) (\x -> []) [1] ! 2
 -- False
-{-# INLINE dfsReachMulti #-}
+{-# INLINABLE dfsReachMulti #-}
 dfsReachMulti :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Bool
 dfsReachMulti bnds getNext initNodes = runSTUArray $ do
   visited <- newArray bnds False
@@ -452,7 +461,7 @@ data PathNode a = PathNode a [a]
 -- [1,2]
 -- >>> dfsTree (1,3) (\x -> []) [1] ! 3
 -- []
-{-# INLINE dfsTree #-}
+{-# INLINABLE dfsTree #-}
 dfsTree :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> Array a [a]
 dfsTree bnds getNext initNodes = runSTArray do
   visited <- newArray bnds False :: ST s (STUArray s a Bool)
