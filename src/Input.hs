@@ -66,6 +66,15 @@ getTripleInt = (\[a, b, c] -> (a, b, c)) <$> getInts
 charToDigit :: Char -> Int
 charToDigit c = ord c - ord '0'
 
+-- | 英小文字を 0 始まりの番号に変換する（'a' → 0, 'z' → 25）
+--
+-- >>> charToAlpha 'a'
+-- 0
+-- >>> charToAlpha 'z'
+-- 25
+charToAlpha :: Char -> Int
+charToAlpha c = ord c - ord 'a'
+
 -- | ByteString の1行から整数リストを解析する
 --
 -- >>> parseLineIntList (BC.pack "1 2 3")
