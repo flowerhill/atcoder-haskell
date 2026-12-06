@@ -497,6 +497,29 @@ dfsReachMulti bnds getNext initNodes = runSTUArray $ do
                 loop
   loop
 
+-- | DFS 到達判定・複数始点版（mutable, visited を呼び出し側と共有）。
+--
+-- 渡された visited 配列で False の頂点だけを辿り、True に塗る。
+-- 既に True の頂点では探索を打ち切るので、同じ visited で何度呼んでも
+-- 全呼び出しの合計が O(頂点数 + 辺数) になる（クエリごとに到達集合を広げる問題向け）。
+-- 戻り値は今回新たに True にした頂点（順不同）。
+--
+-- >>> import Data.Array.IO (IOUArray, newArray)
+-- >>> let g x = case x of 1 -> [2]; 2 -> [3]; 4 -> [3]; _ -> []
+-- >>> vis <- newArray (1, 4) False :: IO (IOUArray Int Bool)
+-- >>> mapM (dfsReachMultiM g vis) [[3], [1], [4], [2]]
+-- [[3],[2,1],[4],[]]
+{-# INLINE dfsReachMultiM #-}
+dfsReachMultiM :: (MArray a Bool m, Ix i) => (i -> [i]) -> a i Bool -> [i] -> m [i]
+dfsReachMultiM getNext visited = go []
+  where
+    go acc [] = return acc
+    go acc (v : st) =
+      readArray visited v >>= \seen ->
+        if seen
+          then go acc st
+          else writeArray visited v True >> go (v : acc) (getNext v ++ st)
+
 -- 各ノードへの経路を返す（未訪問は空リスト）
 data PathNode a = PathNode a [a]
 
