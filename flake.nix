@@ -36,6 +36,9 @@
               # ~/.cabal/bin/doctest は ghcup の GHC 製なので devshell 内では使えず、
               # ここで入れて PATH を先にすることで devshell 内外どちらでも make doctest が通る。
               pkgs.haskell.packages.ghc984.doctest
+              # lean/ の証明用。nixpkgs の lean4 はバージョンが古いので elan を入れ、
+              # lean/lean-toolchain で固定したバージョンを elan に取らせる。
+              pkgs.elan
             ];
             shellHook = ''
               export PATH=${ojEnv}/bin:$PATH
