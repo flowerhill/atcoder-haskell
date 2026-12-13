@@ -34,11 +34,13 @@ export ATCODER_HASKELL_TEMPLATE="<acc config-dir の出力>/atcoder-haskell"
 
 ```bash
 cat > ~/dev/atcoder/.envrc <<'ENVRC'   # ルートは例
-use flake "$ATCODER_HASKELL_TEMPLATE"
+use flake "${ATCODER_HASKELL_TEMPLATE:?ATCODER_HASKELL_TEMPLATE が未設定です（~/.zshenv で設定する）}"
 source_env_if_exists .envrc.local
 ENVRC
 direnv allow ~/dev/atcoder
 ```
+
+変数が未設定なら、`.envrc` はメッセージを出して止まる（別の場所を代わりに使うことはしない）。GUI から起動したエディタは `~/.zshenv` を読まないことがあるので、変数を足したらエディタ側にも取り込む（Doom Emacs なら `doom env` を実行して再起動する）。
 
 direnv は親ディレクトリの `.envrc` を遡って見つけるため、ルート 1 か所に置けば配下の全タスクディレクトリで環境が自動で有効になる。このため `flake.nix` / `.envrc` は `template.json` の `static` に含めていない（各タスクへはコピーされない）。
 
