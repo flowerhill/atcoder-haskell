@@ -94,23 +94,23 @@ buildGW2 bnds edges = accumArray (flip (:)) [] bnds edges'
 -- 探索関数
 -- =============================================================================
 --
--- 【選び方】BFS か DFS かではなく、「何を求めたいか」で選ぶ。始点は常にリストで渡す。
+-- 【選び方】「何を求めたいか」で選ぶ。名前の bfs / dfs は中の探索順を表す。始点は常にリストで渡す。
 --
 --   到達できるか（Bool）
 --     訪問済みをクエリ間で持ち越したい   → dfsReachM（visited 配列を呼び出し側が持つ）
---     頂点に bounds がある               → reach
---     bounds が作れない（盤面状態など）  → reachSet
+--     頂点に bounds がある               → dfsReach
+--     bounds が作れない（盤面状態など）  → dfsReachSet
 --   最短距離
 --     重みなし → bfsDist / 重み 0 か 1 → bfs01 / 一般の重み → dijkstra, dijkstraST
 --   経路
 --     1 本だけ → bfsRestorePath / 全頂点ぶん → bfsParent + pathToRoot / DFS 木の経路 → dfsTree
 --   連結成分 → countComponents / getComponents ほか（下の「連結成分関数」）
 --
--- 到達判定の本体は dfsReachM の 1 つだけで、reach と連結成分系はそれを runST で包んでいる。
+-- 到達判定の本体は dfsReachM の 1 つだけで、dfsReach と連結成分系はそれを runST で包んでいる。
 -- 到達判定は訪問順が結果に影響しないので、BFS 版と DFS 版を分けていない。
 --
 -- 【INLINE ではなく INLINABLE にしている関数について】
--- runST のループ内で getNext を呼ぶ関数（reach / bfsDist / bfsParent / bfs01 / dfsTree /
+-- runST のループ内で getNext を呼ぶ関数（dfsReach / bfsDist / bfsParent / bfs01 / dfsTree /
 -- 連結成分系）は INLINE にしてはいけない。
 -- 呼び出し側にループごと展開されると、GHC の state hack がループ本体を「1 回しか
 -- 実行されない」とみなし、`let g = buildG2 ...; bfsDist bnds (g !) [s]` の g の定義を
@@ -152,36 +152,36 @@ dfsReachM getNext visited = go []
 -- getNext が返す bounds 外の頂点は無視する。O(V + E)。
 --
 -- >>> import Data.Array.Unboxed ((!))
--- >>> reach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) [1] ! 3
+-- >>> dfsReach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) [1] ! 3
 -- True
--- >>> reach (1,4) (\x -> case x of 1 -> [2]; 2 -> []; _ -> []) [1] ! 4
+-- >>> dfsReach (1,4) (\x -> case x of 1 -> [2]; 2 -> []; _ -> []) [1] ! 4
 -- False
--- >>> reach (1,4) (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) [1,3] ! 4
+-- >>> dfsReach (1,4) (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) [1,3] ! 4
 -- True
--- >>> reach (1,3) (\x -> [x - 1, x + 1]) [1] ! 3
+-- >>> dfsReach (1,3) (\x -> [x - 1, x + 1]) [1] ! 3
 -- True
-{-# INLINABLE reach #-}
-reach :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Bool
-reach bnds getNext starts = runSTUArray $ do
+{-# INLINABLE dfsReach #-}
+dfsReach :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Bool
+dfsReach bnds getNext starts = runSTUArray $ do
   visited <- newArray bnds False
   _ <- dfsReachM (filter (inRange bnds) . getNext) visited starts
   return visited
 
 -- | 到達集合（immutable, 複数始点）。初期 visited を渡せる。
 --
--- bounds が作れない頂点（盤面状態・文字列など）向け。bounds があるなら reach の方が速い。
+-- bounds が作れない頂点（盤面状態・文字列など）向け。bounds があるなら dfsReach の方が速い。
 -- visited に入っている頂点では探索を打ち切るので、前回の結果を渡せば到達集合を広げていける。
 --
 -- >>> import qualified Data.Set as S
--- >>> S.toList $ reachSet (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) S.empty [1]
+-- >>> S.toList $ dfsReachSet (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) S.empty [1]
 -- [1,2,3]
--- >>> S.toList $ reachSet (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) S.empty [1,3]
+-- >>> S.toList $ dfsReachSet (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) S.empty [1,3]
 -- [1,2,3,4]
--- >>> S.toList $ reachSet (\x -> case x of 1 -> [2]; 2 -> [3]; _ -> []) (S.fromList [2]) [1]
+-- >>> S.toList $ dfsReachSet (\x -> case x of 1 -> [2]; 2 -> [3]; _ -> []) (S.fromList [2]) [1]
 -- [1,2]
-{-# INLINE reachSet #-}
-reachSet :: forall a. (Ord a) => (a -> [a]) -> S.Set a -> [a] -> S.Set a
-reachSet getNext = go
+{-# INLINE dfsReachSet #-}
+dfsReachSet :: forall a. (Ord a) => (a -> [a]) -> S.Set a -> [a] -> S.Set a
+dfsReachSet getNext = go
   where
     go visited [] = visited
     go visited (curr : rest)
@@ -454,7 +454,7 @@ getLargestComponent bnds getNext =
 getComponentSize :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> Int
 getComponentSize bnds getNext v
   | not (inRange bnds v) = 0
-  | otherwise = length $ filter id $ elems $ reach bnds getNext [v]
+  | otherwise = length $ filter id $ elems $ dfsReach bnds getNext [v]
 
 -- | 2 頂点が同じ連結成分に属するか（u から v へ到達できるか）
 --
@@ -466,7 +466,7 @@ getComponentSize bnds getNext v
 isConnected :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> a -> Bool
 isConnected bnds getNext u v
   | not (inRange bnds u) || not (inRange bnds v) = False
-  | otherwise = reach bnds getNext [u] ! v
+  | otherwise = dfsReach bnds getNext [u] ! v
 
 -- | Array 版: 連結成分数
 --

@@ -6,7 +6,7 @@
 | ファイル | Haskell 側 | 主定理 |
 | --- | --- | --- |
 | `BFS.lean` | `bfsDist` | `bfs_some_iff`: 結果が `some d` ⇔ `d` が最短距離 / `bfs_none_iff`: 結果が `none`（Haskell では `-1`）⇔ 到達不能 |
-| `DFS.lean` | `dfsReachM`（`reach` は visited の初期値が全部 False の場合） | `dfs_visited_iff`: 終了後の visited = 元の visited ∪ 到達集合 / `dfs_new_iff`・`dfs_new_nodup`: 戻り値は新たに到達した頂点ちょうどで重複なし / `reach_iff`: True ⇔ 到達可能 |
+| `DFS.lean` | `dfsReachM`（`dfsReach` は visited の初期値が全部 False の場合） | `dfs_visited_iff`: 終了後の visited = 元の visited ∪ 到達集合 / `dfs_new_iff`・`dfs_new_nodup`: 戻り値は新たに到達した頂点ちょうどで重複なし / `dfsReach_iff`: True ⇔ 到達可能 |
 
 停止性はどちらも、メインループ `loop` を整礎再帰で定義することで示している。測度は「範囲内の未訪問頂点数、キュー（スタック）長」の辞書式順序。
 

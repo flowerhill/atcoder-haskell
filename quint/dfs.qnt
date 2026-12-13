@@ -1,6 +1,6 @@
 // -*- mode: Bluespec; -*-
 // Graph.hs の dfsReachM の仕様。
-// reach は「visited の初期値が全て False」の特殊ケース。
+// dfsReach は「visited の初期値が全て False」の特殊ケース。
 //
 // 1 ステップ = スタック先頭を 1 個取り出す処理:
 //   訪問済みなら捨てる。未訪問なら True にして getNext v をスタックの前に積む。

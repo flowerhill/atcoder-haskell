@@ -8,7 +8,7 @@ Haskell の実装（`src/Graph.hs` の `dfsReachM`）を純粋関数としてそ
   始点から到達できる頂点」にちょうど等しい。
 * `dfs_new_iff` / `dfs_new_nodup`: 戻り値は「今回新たに True にした頂点」ちょうどで、重複がない。
 
-`reach` は visited の初期値が全部 False の特殊ケース（`reach_iff`）。
+`dfsReach` は visited の初期値が全部 False の特殊ケース（`dfsReach_iff`）。
 
 Mathlib は使わず、Lean 本体だけで証明している。
 
@@ -134,8 +134,8 @@ def dfsReachM (V0 : Nat → Bool) (starts : List Nat) : (Nat → Bool) × List N
   let s := loop n adj (init V0 starts)
   (s.vis, s.acc)
 
-/-- `reach`（visited の初期値が全部 False）。 -/
-def reach (starts : List Nat) : Nat → Bool := (dfsReachM n adj (fun _ => false) starts).1
+/-- `dfsReach`（visited の初期値が全部 False）。 -/
+def dfsReach (starts : List Nat) : Nat → Bool := (dfsReachM n adj (fun _ => false) starts).1
 
 end Defs
 
@@ -323,10 +323,10 @@ theorem dfs_new_iff (v : Nat) :
 theorem dfs_new_nodup : (dfsReachM n adj V0 starts).2.Nodup :=
   (loop_spec (init V0 starts) (init_inv (n := n) (adj := adj))).1.accNodup
 
-/-- `reach`: True ⇔ 始点から到達可能。 -/
-theorem reach_iff (v : Nat) :
-    reach n adj starts v = true ↔ Reach n adj (fun _ => false) starts v := by
-  unfold reach
+/-- `dfsReach`: True ⇔ 始点から到達可能。 -/
+theorem dfsReach_iff (v : Nat) :
+    dfsReach n adj starts v = true ↔ Reach n adj (fun _ => false) starts v := by
+  unfold dfsReach
   rw [dfs_visited_iff]
   simp
 
@@ -334,10 +334,10 @@ end Proofs
 
 /-! ## 実行例（Graph.hs の doctest と同じ入力） -/
 
--- >>> reach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) [1] ! 3  ==>  True
-#guard reach 5 (fun x => match x with | 1 => [2, 3] | _ => []) [1] 3 == true
--- >>> reach (1,4) (\x -> case x of 1 -> [2]; 2 -> []; _ -> []) [1] ! 4  ==>  False
-#guard reach 5 (fun x => match x with | 1 => [2] | _ => []) [1] 4 == false
+-- >>> dfsReach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) [1] ! 3  ==>  True
+#guard dfsReach 5 (fun x => match x with | 1 => [2, 3] | _ => []) [1] 3 == true
+-- >>> dfsReach (1,4) (\x -> case x of 1 -> [2]; 2 -> []; _ -> []) [1] ! 4  ==>  False
+#guard dfsReach 5 (fun x => match x with | 1 => [2] | _ => []) [1] 4 == false
 
 /-- visited を共有して複数回呼ぶ（`mapM (dfsReachM g vis) qs`）。 -/
 def runQueries (n : Nat) (adj : Nat → List Nat) (qs : List (List Nat)) : List (List Nat) :=
