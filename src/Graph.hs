@@ -627,7 +627,11 @@ left :: (Integer, Integer)
 right :: (Integer, Integer)
 up :: (Integer, Integer)
 down :: (Integer, Integer)
-lrud@[left, right, up, down] = [(0, -1), (0, 1), (-1, 0), (1, 0)]
+lrud = [left, right, up, down]
+left = (0, -1)
+right = (0, 1)
+up = (-1, 0)
+down = (1, 0)
 
 -- | 4 方向の (向き番号, (行の差, 列の差))。番号 0..3 = U, D, L, R。
 -- 向きを状態に持たせるグリッド BFS や、移動手順の出力に使う。
