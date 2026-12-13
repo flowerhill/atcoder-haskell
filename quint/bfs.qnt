@@ -1,5 +1,5 @@
 // -*- mode: Bluespec; -*-
-// Graph.hs の bfsMulti（bfs は始点 1 個の特殊ケース）の仕様。
+// Graph.hs の bfsDist の仕様。
 //
 // Haskell 実装の 1 ループ（キュー先頭を取り出し、未訪問の隣接頂点に距離を書いて
 // filterM の順序どおりキュー末尾へ足す）を 1 ステップとしてモデル化している。

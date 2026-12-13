@@ -91,172 +91,122 @@ buildGW2 bnds edges = accumArray (flip (:)) [] bnds edges'
     edges' = concatMap (\(u, v, w) -> [(u, (v, w)), (v, (u, w))]) edges
 
 -- =============================================================================
--- BFS系関数（Data.Sequence版）
+-- 探索関数
 -- =============================================================================
-
+--
+-- 【選び方】BFS か DFS かではなく、「何を求めたいか」で選ぶ。始点は常にリストで渡す。
+--
+--   到達できるか（Bool）
+--     訪問済みをクエリ間で持ち越したい   → reachM（visited 配列を呼び出し側が持つ）
+--     頂点に bounds がある               → reach
+--     bounds が作れない（盤面状態など）  → reachSet
+--   最短距離
+--     重みなし → bfsDist / 重み 0 か 1 → bfs01 / 一般の重み → dijkstra, dijkstraST
+--   経路
+--     1 本だけ → bfsRestorePath / 全頂点ぶん → bfsParent + pathToRoot / DFS 木の経路 → dfsTree
+--   連結成分 → countComponents / getComponents ほか（下の「連結成分関数」）
+--
+-- 到達判定の本体は reachM の 1 つだけで、reach と連結成分系はそれを runST で包んでいる。
+-- 到達判定は訪問順が結果に影響しないので、BFS 版と DFS 版を分けていない。
+--
 -- 【INLINE ではなく INLINABLE にしている関数について】
--- runST のループ内で getNext を呼ぶ関数（bfs / bfsMulti / bfsReach / bfsReachMulti /
--- bfs01 / dfsReach / dfsReachMulti / dfsTree）は INLINE にしてはいけない。
+-- runST のループ内で getNext を呼ぶ関数（reach / bfsDist / bfsParent / bfs01 / dfsTree /
+-- 連結成分系）は INLINE にしてはいけない。
 -- 呼び出し側にループごと展開されると、GHC の state hack がループ本体を「1 回しか
--- 実行されない」とみなし、`let g = buildG2 ...; bfs bnds (g !) s` の g の定義を
+-- 実行されない」とみなし、`let g = buildG2 ...; bfsDist bnds (g !) [s]` の g の定義を
 -- ループ内に押し込む。その結果、頂点を取り出すたびに隣接リストを作り直して
 -- O(N^2) になる（N = 10^5 の道で 10 秒超）。INLINABLE なら呼び出し側の型での
 -- 特殊化は効いたまま、本体は展開されないので g が共有される。
 
--- | BFS 到達集合・単始点版（immutable）。
+-- -----------------------------------------------------------------------------
+-- 到達判定
+-- -----------------------------------------------------------------------------
+
+-- | 到達判定の本体（mutable, visited を呼び出し側と共有する DFS）。
 --
--- bounds が作れない頂点（盤面状態・文字列など）向け。
--- bounds があるなら bfsReach の方が速い。
+-- 渡された visited 配列で False の頂点だけを辿り、True に塗る。
+-- 既に True の頂点では探索を打ち切るので、同じ visited で何度呼んでも
+-- 全呼び出しの合計が O(頂点数 + 辺数) になる（クエリごとに到達集合を広げる問題向け）。
+-- 戻り値は今回新たに True にした頂点（順不同）。
+-- getNext が bounds 外の頂点を返すと readArray が実行時エラーになる。
+--
+-- 正しさの証明: lean/DFS.lean、仕様の検査: quint/dfs.qnt。
+--
+-- >>> import Data.Array.IO (IOUArray, newArray)
+-- >>> let g x = case x of 1 -> [2]; 2 -> [3]; 4 -> [3]; _ -> []
+-- >>> vis <- newArray (1, 4) False :: IO (IOUArray Int Bool)
+-- >>> mapM (reachM g vis) [[3], [1], [4], [2]]
+-- [[3],[2,1],[4],[]]
+{-# INLINE reachM #-}
+reachM :: (MArray a Bool m, Ix i) => (i -> [i]) -> a i Bool -> [i] -> m [i]
+reachM getNext visited = go []
+  where
+    go acc [] = return acc
+    go acc (v : st) =
+      readArray visited v >>= \seen ->
+        if seen
+          then go acc st
+          else writeArray visited v True >> go (v : acc) (getNext v ++ st)
+
+-- | 到達判定（複数始点）。始点のどれかから到達できる頂点が True。
+-- getNext が返す bounds 外の頂点は無視する。O(V + E)。
+--
+-- >>> import Data.Array.Unboxed ((!))
+-- >>> reach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) [1] ! 3
+-- True
+-- >>> reach (1,4) (\x -> case x of 1 -> [2]; 2 -> []; _ -> []) [1] ! 4
+-- False
+-- >>> reach (1,4) (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) [1,3] ! 4
+-- True
+-- >>> reach (1,3) (\x -> [x - 1, x + 1]) [1] ! 3
+-- True
+{-# INLINABLE reach #-}
+reach :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Bool
+reach bnds getNext starts = runSTUArray $ do
+  visited <- newArray bnds False
+  _ <- reachM (filter (inRange bnds) . getNext) visited starts
+  return visited
+
+-- | 到達集合（immutable, 複数始点）。初期 visited を渡せる。
+--
+-- bounds が作れない頂点（盤面状態・文字列など）向け。bounds があるなら reach の方が速い。
+-- visited に入っている頂点では探索を打ち切るので、前回の結果を渡せば到達集合を広げていける。
 --
 -- >>> import qualified Data.Set as S
--- >>> S.toList $ bfsImmutable (\x -> case x of 1 -> [2,3]; 2 -> [1]; 3 -> [1]; _ -> []) 1
+-- >>> S.toList $ reachSet (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) S.empty [1]
 -- [1,2,3]
-{-# INLINE bfsImmutable #-}
-bfsImmutable :: forall a. (Ord a) => (a -> [a]) -> a -> S.Set a
-bfsImmutable getNext start = go S.empty (Seq.singleton start)
-  where
-    go visited queue = case Seq.viewl queue of
-      Seq.EmptyL -> visited
-      curr Seq.:< rest ->
-        if S.member curr visited
-          then go visited rest
-          else
-            let visited' = S.insert curr visited
-                neighbors = getNext curr
-                newNodes = [n | n <- neighbors, not (S.member n visited')]
-                queue' = rest Seq.>< Seq.fromList newNodes
-             in go visited' queue'
-
--- | BFS 到達集合・複数始点版（immutable）。初期 visited を渡せる。
---
--- bounds が作れない頂点（盤面状態・文字列など）向け。
--- bounds があるなら bfsReachMulti の方が速い。
---
--- >>> import qualified Data.Set as S
--- >>> S.toList $ bfsImmutableMulti (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> []) S.empty [1,3]
+-- >>> S.toList $ reachSet (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) S.empty [1,3]
 -- [1,2,3,4]
-{-# INLINE bfsImmutableMulti #-}
-bfsImmutableMulti :: forall a. (Ord a) => (a -> [a]) -> S.Set a -> [a] -> S.Set a
-bfsImmutableMulti getNext initVisited initQueue = go initVisited (Seq.fromList initQueue)
+-- >>> S.toList $ reachSet (\x -> case x of 1 -> [2]; 2 -> [3]; _ -> []) (S.fromList [2]) [1]
+-- [1,2]
+{-# INLINE reachSet #-}
+reachSet :: forall a. (Ord a) => (a -> [a]) -> S.Set a -> [a] -> S.Set a
+reachSet getNext = go
   where
-    go visited queue = case Seq.viewl queue of
-      Seq.EmptyL -> visited
-      curr Seq.:< rest ->
-        if S.member curr visited
-          then go visited rest
-          else
-            let visited' = S.insert curr visited
-                neighbors = getNext curr
-                newNodes = [n | n <- neighbors, not (S.member n visited')]
-                queue' = rest Seq.>< Seq.fromList newNodes
-             in go visited' queue'
+    go visited [] = visited
+    go visited (curr : rest)
+      | S.member curr visited = go visited rest
+      | otherwise = go (S.insert curr visited) (getNext curr ++ rest)
 
--- | BFS 到達判定・単始点版（mutable）。到達した頂点が True。
+-- -----------------------------------------------------------------------------
+-- 最短距離・経路
+-- -----------------------------------------------------------------------------
+
+-- | BFS 最短距離（複数始点）。未到達は -1。
+-- getNext が返す bounds 外の頂点は無視する。O(V + E)。
+--
+-- 正しさの証明: lean/BFS.lean、仕様の検査: quint/bfs.qnt。
 --
 -- >>> import Data.Array.Unboxed ((!))
--- >>> bfsReach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> [1]; 3 -> [1]; _ -> []) 1 ! 3
--- True
--- >>> bfsReach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> [1]; 3 -> [1]; _ -> []) 1 ! 4
--- False
-{-# INLINABLE bfsReach #-}
-bfsReach :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> UArray a Bool
-bfsReach bnds getNext start = runSTUArray $ do
-  visited <- newArray bnds False
-  queueRef <- newSTRef (Seq.singleton start)
-
-  let loop = do
-        queue <- readSTRef queueRef
-        case Seq.viewl queue of
-          Seq.EmptyL -> return visited
-          curr Seq.:< rest -> do
-            isVisited <- readArray visited curr
-            if isVisited
-              then do
-                writeSTRef queueRef rest
-                loop
-              else do
-                writeArray visited curr True
-                let neighbors = filter (inRange bnds) (getNext curr)
-                unvisitedNeighbors <- filterM (fmap not . readArray visited) neighbors
-                writeSTRef queueRef $ rest Seq.>< Seq.fromList unvisitedNeighbors
-                loop
-  loop
-
--- | BFS 到達判定・複数始点版（mutable）。到達した頂点が True。
---
--- >>> import Data.Array.Unboxed ((!))
--- >>> bfsReachMulti (1,4) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> []) [1,3] ! 4
--- True
--- >>> bfsReachMulti (1,4) (\x -> []) [1] ! 2
--- False
-{-# INLINABLE bfsReachMulti #-}
-bfsReachMulti :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Bool
-bfsReachMulti bnds getNext initNodes = runSTUArray $ do
-  visited <- newArray bnds False
-  queueRef <- newSTRef (Seq.fromList initNodes)
-
-  let loop = do
-        queue <- readSTRef queueRef
-        case Seq.viewl queue of
-          Seq.EmptyL -> return visited
-          curr Seq.:< rest -> do
-            isVisited <- readArray visited curr
-            if isVisited
-              then do
-                writeSTRef queueRef rest
-                loop
-              else do
-                writeArray visited curr True
-                let neighbors = filter (inRange bnds) (getNext curr)
-                unvisitedNeighbors <- filterM (fmap not . readArray visited) neighbors
-                writeSTRef queueRef $ rest Seq.>< Seq.fromList unvisitedNeighbors
-                loop
-  loop
-
--- | BFS 最短距離・単始点版（mutable）。未到達は -1。
---
--- >>> import Data.Array.Unboxed ((!))
--- >>> bfs (1,4) (\x -> case x of 1 -> [2]; 2 -> [3]; 3 -> [4]; _ -> []) 1 ! 4
+-- >>> bfsDist (1,4) (\x -> case x of 1 -> [2]; 2 -> [3]; 3 -> [4]; _ -> []) [1] ! 4
 -- 3
--- >>> bfs (1,4) (\x -> []) 1 ! 4
+-- >>> bfsDist (1,4) (\x -> []) [1] ! 4
 -- -1
-{-# INLINABLE bfs #-}
-bfs :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> UArray a Int
-bfs bnds getNext start = runSTUArray $ do
-  distance <- newArray bnds (-1)
-  queueRef <- newSTRef (Seq.singleton start)
-  writeArray distance start 0
-
-  let loop = do
-        queue <- readSTRef queueRef
-        case Seq.viewl queue of
-          Seq.EmptyL -> return distance
-          curr Seq.:< rest -> do
-            currDist <- readArray distance curr
-            let neighbors = filter (inRange bnds) (getNext curr)
-            newNeighbors <-
-              filterM
-                ( \n -> do
-                    d <- readArray distance n
-                    if d == -1
-                      then do
-                        writeArray distance n (currDist + 1)
-                        return True
-                      else return False
-                )
-                neighbors
-            writeSTRef queueRef $ rest Seq.>< Seq.fromList newNeighbors
-            loop
-  loop
-
--- | BFS 最短距離・複数始点版（mutable）。未到達は -1。
---
--- >>> import Data.Array.Unboxed ((!))
--- >>> bfsMulti (1,4) (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) [1,3] ! 4
+-- >>> bfsDist (1,4) (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) [1,3] ! 4
 -- 1
-{-# INLINABLE bfsMulti #-}
-bfsMulti :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Int
-bfsMulti bnds getNext starts = runSTUArray $ do
+{-# INLINABLE bfsDist #-}
+bfsDist :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Int
+bfsDist bnds getNext starts = runSTUArray $ do
   distance <- newArray bnds (-1)
   queueRef <- newSTRef (Seq.fromList starts)
 
@@ -285,58 +235,61 @@ bfsMulti bnds getNext starts = runSTUArray $ do
   loop
 
 -- | BFS 経路復元版（各頂点に「そこまでの経路」を持たせて最短経路を復元する）。
--- start から isGoal を満たす最初の頂点までの最短経路を両端を含めて返す。
+-- 始点のどれかから isGoal を満たす最初の頂点までの最短経路を両端を含めて返す。
 -- 到達できなければ Nothing。
 -- 経路を出力する問題（迷路の手順、木の 2 点間パス、状態拡張 BFS の操作列）用。
 -- 経路は逆順リストで持ち、親と末尾を共有するので 1 頂点あたり O(1)。
 -- 訪問済みは STUArray Bool。O(V + E)。
 --
--- >>> bfsRestorePath (1,5) (\x -> case x of 1 -> [2,3]; 2 -> [4]; 3 -> [4]; 4 -> [5]; _ -> []) 1 (== 5)
+-- >>> bfsRestorePath (1,5) (\x -> case x of 1 -> [2,3]; 2 -> [4]; 3 -> [4]; 4 -> [5]; _ -> []) [1] (== 5)
 -- Just [1,2,4,5]
--- >>> bfsRestorePath (1,3) (\x -> [x + 1]) 1 (== 1)
+-- >>> bfsRestorePath (1,3) (\x -> [x + 1]) [1] (== 1)
 -- Just [1]
--- >>> bfsRestorePath (1,3) (const []) 1 (== 3)
+-- >>> bfsRestorePath (1,3) (const []) [1] (== 3)
 -- Nothing
--- >>> bfsRestorePath ((0,0),(1,2)) (\(r,c) -> [(r,c+1),(r+1,c)]) (0,0) (== (1,2))
+-- >>> bfsRestorePath ((0,0),(1,2)) (\(r,c) -> [(r,c+1),(r+1,c)]) [(0,0)] (== (1,2))
 -- Just [(0,0),(0,1),(0,2),(1,2)]
+-- >>> bfsRestorePath (1,5) (\x -> [x + 1]) [1,4] (== 5)
+-- Just [4,5]
 {-# INLINE bfsRestorePath #-}
-bfsRestorePath :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> (a -> Bool) -> Maybe [a]
-bfsRestorePath bnds getNext start isGoal = runST $ do
+bfsRestorePath :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> (a -> Bool) -> Maybe [a]
+bfsRestorePath bnds getNext starts isGoal = runST $ do
   visited <- newArray bnds False :: ST s (STUArray s a Bool)
-  writeArray visited start True
-  let visit n = do
-        seen <- readArray visited n
-        if seen then return False else writeArray visited n True >> return True
-      -- キューの要素は (頂点, start からその頂点の手前までの経路を逆順にしたもの)
-      loop [] [] = return Nothing
+  -- キューの要素は (頂点, 始点からその頂点の手前までの経路を逆順にしたもの)
+  let loop [] [] = return Nothing
       loop [] nxt = loop (reverse nxt) []
       loop ((v, path) : vs) nxt
         | isGoal v = return $ Just (reverse (v : path))
         | otherwise = do
-            ns <- filterM visit (filter (inRange bnds) (getNext v))
+            ns <- filterM visit' (filter (inRange bnds) (getNext v))
             let path' = v : path
             loop vs (reverse [(n, path') | n <- ns] ++ nxt)
-  loop [(start, [])] []
+      visit' n = do
+        seen <- readArray visited n
+        if seen then return False else writeArray visited n True >> return True
+  starts' <- filterM visit' starts
+  loop [(s, []) | s <- starts'] []
 
--- | BFS 木の親・単始点版（mutable）。根と未到達の頂点は Nothing。
+-- | BFS 木の親（複数始点）。始点と未到達の頂点は Nothing。
 --
 -- 全頂点への最短経路をまとめて復元したいとき向け（経路 1 本だけなら bfsRestorePath）。
 -- pathToRoot と組み合わせて使う。有向グラフ・グリッドでも使える。
 --
 -- >>> import Data.Array.IArray ((!), elems)
--- >>> let par = bfsParent (1,5) (\x -> case x of 1 -> [2,3]; 2 -> [4]; 3 -> [4]; 4 -> [5]; _ -> []) 1
+-- >>> let par = bfsParent (1,5) (\x -> case x of 1 -> [2,3]; 2 -> [4]; 3 -> [4]; 4 -> [5]; _ -> []) [1]
 -- >>> elems par
 -- [Nothing,Just 1,Just 1,Just 2,Just 4]
--- >>> bfsParent (1,3) (\x -> case x of 1 -> [2]; _ -> []) 1 ! 3
+-- >>> bfsParent (1,3) (\x -> case x of 1 -> [2]; _ -> []) [1] ! 3
 -- Nothing
--- >>> bfsParent ((0,0),(1,1)) (\(r,c) -> [(r,c+1),(r+1,c)]) (0,0) ! (1,1)
+-- >>> bfsParent ((0,0),(1,1)) (\(r,c) -> [(r,c+1),(r+1,c)]) [(0,0)] ! (1,1)
 -- Just (0,1)
+-- >>> elems $ bfsParent (1,4) (\x -> [x + 1]) [1,3]
+-- [Nothing,Just 1,Nothing,Just 3]
 {-# INLINABLE bfsParent #-}
-bfsParent :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> Array a (Maybe a)
-bfsParent bnds getNext start = runSTArray $ do
+bfsParent :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> Array a (Maybe a)
+bfsParent bnds getNext starts = runSTArray $ do
   parent <- newArray bnds Nothing
   visited <- newArray bnds False :: ST s (STUArray s a Bool)
-  writeArray visited start True
   let visit n = do
         seen <- readArray visited n
         if seen then return False else writeArray visited n True >> return True
@@ -347,7 +300,8 @@ bfsParent bnds getNext start = runSTArray $ do
         ns <- filterM visit (filter (inRange bnds) (getNext v))
         forM_ ns $ \u -> writeArray parent u (Just v)
         loop vs (reverse ns ++ nxt)
-  loop [start] []
+  starts' <- filterM visit starts
+  loop starts' []
 
 -- | 親配列をたどって v から根までの頂点列を返す（v が先頭、根が末尾）。
 -- v が未到達なら [v]。
@@ -357,7 +311,7 @@ bfsParent bnds getNext start = runSTArray $ do
 -- [3,2,1]
 -- >>> pathToRoot (listArray (1,3) [Nothing, Just 1, Just 2]) 1
 -- [1]
--- >>> reverse $ pathToRoot (bfsParent (1,4) (\x -> [x - 1, x + 1]) 1) 4
+-- >>> reverse $ pathToRoot (bfsParent (1,4) (\x -> [x - 1, x + 1]) [1]) 4
 -- [1,2,3,4]
 {-# INLINE pathToRoot #-}
 pathToRoot :: (Ix a) => Array a (Maybe a) -> a -> [a]
@@ -402,123 +356,9 @@ bfs01 nextStates (lower, upper) v0s = runSTUArray $ do
 
   loop
 
--- =============================================================================
--- DFS系関数（汎用化版）
--- =============================================================================
-
--- | DFS 到達集合・単始点版（immutable）。
---
--- bounds が作れない頂点（盤面状態・文字列など）向け。
--- bounds があるなら dfsReach の方が速い。
---
--- >>> import qualified Data.Set as S
--- >>> S.toList $ dfsImmutable (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) S.empty 1
--- [1,2,3]
-{-# INLINE dfsImmutable #-}
-dfsImmutable :: forall a. (Ord a) => (a -> [a]) -> S.Set a -> a -> S.Set a
-dfsImmutable getNext = go
-  where
-    go visited start
-      | S.member start visited = visited
-      | otherwise = foldl' go (S.insert start visited) (getNext start)
-
--- | DFS 到達集合・複数始点版（immutable）。初期 visited を渡せる。
---
--- bounds が作れない頂点（盤面状態・文字列など）向け。
--- bounds があるなら dfsReachMulti の方が速い。
---
--- >>> import qualified Data.Set as S
--- >>> S.toList $ dfsImmutableMulti (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) S.empty [1,3]
--- [1,2,3,4]
-{-# INLINE dfsImmutableMulti #-}
-dfsImmutableMulti :: forall a. (Ord a) => (a -> [a]) -> S.Set a -> [a] -> S.Set a
-dfsImmutableMulti getNext = go
-  where
-    go visited [] = visited
-    go visited (curr : rest)
-      | S.member curr visited = go visited rest
-      | otherwise = go (S.insert curr visited) (getNext curr ++ rest)
-
--- | DFS 到達判定・単始点版（mutable）。到達した頂点が True。
---
--- >>> import Data.Array.Unboxed ((!))
--- >>> dfsReach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) 1 ! 3
--- True
--- >>> dfsReach (1,4) (\x -> case x of 1 -> [2]; 2 -> []; _ -> []) 1 ! 4
--- False
-{-# INLINABLE dfsReach #-}
-dfsReach :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> UArray a Bool
-dfsReach bnds getNext start = runSTUArray $ do
-  visited <- newArray bnds False
-  stackRef <- newSTRef [start]
-
-  let loop = do
-        stack <- readSTRef stackRef
-        case stack of
-          [] -> return visited
-          (curr : rest) -> do
-            writeSTRef stackRef rest
-            isVisited <- readArray visited curr
-            if isVisited
-              then loop
-              else do
-                writeArray visited curr True
-                let neighbors = filter (inRange bnds) (getNext curr)
-                modifySTRef' stackRef (neighbors ++)
-                loop
-  loop
-
--- | DFS 到達判定・複数始点版（mutable）。到達した頂点が True。
---
--- >>> import Data.Array.Unboxed ((!))
--- >>> dfsReachMulti (1,4) (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) [1,3] ! 4
--- True
--- >>> dfsReachMulti (1,4) (\x -> []) [1] ! 2
--- False
-{-# INLINABLE dfsReachMulti #-}
-dfsReachMulti :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Bool
-dfsReachMulti bnds getNext initNodes = runSTUArray $ do
-  visited <- newArray bnds False
-  stackRef <- newSTRef initNodes
-
-  let loop = do
-        stack <- readSTRef stackRef
-        case stack of
-          [] -> return visited
-          (curr : rest) -> do
-            writeSTRef stackRef rest
-            isVisited <- readArray visited curr
-            if isVisited
-              then loop
-              else do
-                writeArray visited curr True
-                let neighbors = filter (inRange bnds) (getNext curr)
-                modifySTRef' stackRef (neighbors ++)
-                loop
-  loop
-
--- | DFS 到達判定・複数始点版（mutable, visited を呼び出し側と共有）。
---
--- 渡された visited 配列で False の頂点だけを辿り、True に塗る。
--- 既に True の頂点では探索を打ち切るので、同じ visited で何度呼んでも
--- 全呼び出しの合計が O(頂点数 + 辺数) になる（クエリごとに到達集合を広げる問題向け）。
--- 戻り値は今回新たに True にした頂点（順不同）。
---
--- >>> import Data.Array.IO (IOUArray, newArray)
--- >>> let g x = case x of 1 -> [2]; 2 -> [3]; 4 -> [3]; _ -> []
--- >>> vis <- newArray (1, 4) False :: IO (IOUArray Int Bool)
--- >>> mapM (dfsReachMultiM g vis) [[3], [1], [4], [2]]
--- [[3],[2,1],[4],[]]
-{-# INLINE dfsReachMultiM #-}
-dfsReachMultiM :: (MArray a Bool m, Ix i) => (i -> [i]) -> a i Bool -> [i] -> m [i]
-dfsReachMultiM getNext visited = go []
-  where
-    go acc [] = return acc
-    go acc (v : st) =
-      readArray visited v >>= \seen ->
-        if seen
-          then go acc st
-          else writeArray visited v True >> go (v : acc) (getNext v ++ st)
+-- -----------------------------------------------------------------------------
+-- DFS 木
+-- -----------------------------------------------------------------------------
 
 -- 各ノードへの経路を返す（未訪問は空リスト）
 data PathNode a = PathNode a [a]
@@ -555,160 +395,46 @@ dfsTree bnds getNext initNodes = runSTArray do
   loop
 
 -- =============================================================================
--- 連結成分関数（Data.Sequence版）
+-- 連結成分関数
 -- =============================================================================
-
--- | 連結成分の個数（DFS版）
 --
--- >>> countComponentsDFS (1,4) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> [])
+-- どれも reachM で visited を共有しながら、まだ塗られていない頂点を始点に塗っていく。
+-- 無向グラフ（buildG2 など、辺を両向きに持つもの）で使う。
+
+-- | 連結成分の個数。O(V + E)。
+--
+-- >>> countComponents (1,4) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> [])
 -- 2
--- >>> countComponentsDFS (1,3) (\x -> [])
+-- >>> countComponents (1,3) (\x -> [])
 -- 3
-{-# INLINE countComponentsDFS #-}
-countComponentsDFS :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> Int
-countComponentsDFS bnds getNext = runST $ do
-  visited <- newArray bnds False :: ST s (STUArray s a Bool)
-  count <- newSTRef 0
+{-# INLINABLE countComponents #-}
+countComponents :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> Int
+countComponents bnds getNext = length (getComponents bnds getNext)
 
-  let go v = do
-        seen <- readArray visited v
-        unless seen $ do
-          writeArray visited v True
-          mapM_ go (filter (inRange bnds) (getNext v))
-
-  forM_ (range bnds) $ \v -> do
-    seen <- readArray visited v
-    unless seen $ do
-      modifySTRef' count (+ 1)
-      go v
-
-  readSTRef count
-
--- | 連結成分の個数（BFS版, Data.Sequence使用）
+-- | 各連結成分の頂点リスト。成分は最小の頂点（range 順で最初の頂点）の順に並ぶ。
+-- 成分内の頂点の並びは順不同。O(V + E)。
 --
--- >>> countComponentsBFS (1,4) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> [])
--- 2
-{-# INLINE countComponentsBFS #-}
-countComponentsBFS :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> Int
-countComponentsBFS bnds getNext = runST $ do
-  visited <- newArray bnds False :: ST s (STUArray s a Bool)
-  count <- newSTRef 0
-
-  let go startV = do
-        queue <- newSTRef (Seq.singleton startV)
-        writeArray visited startV True
-
-        let loop = do
-              q <- readSTRef queue
-              case Seq.viewl q of
-                Seq.EmptyL -> return ()
-                (v Seq.:< rest) -> do
-                  writeSTRef queue rest
-                  neighbors <-
-                    filterM
-                      ( \u -> do
-                          seen <- readArray visited u
-                          return (not seen)
-                      )
-                      (filter (inRange bnds) (getNext v))
-                  mapM_ (\u -> writeArray visited u True) neighbors
-                  modifySTRef' queue (Seq.>< Seq.fromList neighbors)
-                  loop
-        loop
-
-  forM_ (range bnds) $ \v -> do
-    seen <- readArray visited v
-    unless seen $ do
-      modifySTRef' count (+ 1)
-      go v
-
-  readSTRef count
-
--- | 各連結成分の頂点リストを返す（DFS版）
---
--- >>> map length $ getComponentsDFS (1,4) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> [])
+-- >>> map length $ getComponents (1,4) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> [])
 -- [2,2]
-{-# INLINE getComponentsDFS #-}
-getComponentsDFS :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [[a]]
-getComponentsDFS bnds getNext = runST do
+-- >>> map (Data.List.sort) $ getComponents (1,5) (\x -> case x of 1 -> [3]; 3 -> [1]; _ -> [])
+-- [[1,3],[2],[4],[5]]
+{-# INLINABLE getComponents #-}
+getComponents :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [[a]]
+getComponents bnds getNext = runST $ do
   visited <- newArray bnds False :: ST s (STUArray s a Bool)
-  components <- newSTRef []
+  filter (not . null) <$> mapM (\v -> reachM next visited [v]) (range bnds)
+  where
+    next = filter (inRange bnds) . getNext
 
-  let go v acc = do
-        seen <- readArray visited v
-        if not seen
-          then do
-            writeArray visited v True
-            foldM (flip go) (v : acc) (filter (inRange bnds) (getNext v))
-          else return acc
-
-  forM_ (range bnds) $ \v -> do
-    seen <- readArray visited v
-    unless seen $ do
-      component <- go v []
-      unless (null component) $
-        modifySTRef' components (component :)
-
-  readSTRef components
-
--- | 各連結成分の頂点リストを返す（BFS版）
---
--- >>> map length $ getComponentsBFS (1,4) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> [])
--- [2,2]
-{-# INLINE getComponentsBFS #-}
-getComponentsBFS :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [[a]]
-getComponentsBFS bnds getNext = runST $ do
-  visited <- newArray bnds False :: ST s (STUArray s a Bool)
-  components <- newSTRef []
-
-  let go startV = do
-        queue <- newSTRef (Seq.singleton startV)
-        component <- newSTRef []
-        writeArray visited startV True
-        modifySTRef' component (startV :)
-
-        let loop = do
-              q <- readSTRef queue
-              case Seq.viewl q of
-                Seq.EmptyL -> return ()
-                v Seq.:< rest -> do
-                  writeSTRef queue rest
-                  neighbors <-
-                    filterM
-                      ( \u -> do
-                          seen <- readArray visited u
-                          return (not seen)
-                      )
-                      (filter (inRange bnds) (getNext v))
-                  mapM_
-                    ( \u -> do
-                        writeArray visited u True
-                        modifySTRef' component (u :)
-                    )
-                    neighbors
-                  modifySTRef' queue (Seq.>< Seq.fromList neighbors)
-                  loop
-
-        loop
-        readSTRef component
-
-  forM_ (range bnds) $ \v -> do
-    seen <- readArray visited v
-    unless seen $ do
-      component <- go v
-      modifySTRef' components (component :)
-
-  readSTRef components
-
--- | 各連結成分のサイズリストを返す
+-- | 各連結成分のサイズ（getComponents と同じ順）
 --
 -- >>> getComponentSizes (1,5) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4,5]; 4 -> [3]; 5 -> [3]; _ -> [])
--- [3,2]
+-- [2,3]
 {-# INLINE getComponentSizes #-}
 getComponentSizes :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [Int]
-getComponentSizes bnds getNext = map length (getComponentsDFS bnds getNext)
+getComponentSizes bnds getNext = map length (getComponents bnds getNext)
 
--- | 最大連結成分のサイズを返す
+-- | 最大連結成分のサイズ
 --
 -- >>> getLargestComponent (1,5) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4,5]; 4 -> [3]; 5 -> [3]; _ -> [])
 -- 3
@@ -718,95 +444,45 @@ getLargestComponent bnds getNext =
   let sizes = getComponentSizes bnds getNext
    in if null sizes then 0 else maximum sizes
 
--- =============================================================================
--- 特殊関数（汎用化版）
--- =============================================================================
-
--- | 指定ノードが属する連結成分のサイズを返す
+-- | 指定頂点が属する連結成分のサイズ。v が bounds 外なら 0。
 --
 -- >>> getComponentSize (1,4) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> []) 1
 -- 2
-{-# INLINE getComponentSize #-}
+-- >>> getComponentSize (1,4) (\x -> []) 5
+-- 0
+{-# INLINABLE getComponentSize #-}
 getComponentSize :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> Int
-getComponentSize bnds getNext v = runST $ do
-  visited <- newArray bnds False :: ST s (STUArray s a Bool)
-  size <- newSTRef 0
+getComponentSize bnds getNext v
+  | not (inRange bnds v) = 0
+  | otherwise = length $ filter id $ elems $ reach bnds getNext [v]
 
-  let go u = do
-        seen <- readArray visited u
-        unless seen $ do
-          writeArray visited u True
-          modifySTRef' size (+ 1)
-          mapM_ go (filter (inRange bnds) (getNext u))
-
-  if inRange bnds v
-    then do
-      go v
-      readSTRef size
-    else return 0
-
--- | 2頂点が同じ連結成分に属するか判定する
+-- | 2 頂点が同じ連結成分に属するか（u から v へ到達できるか）
 --
 -- >>> isConnected (1,4) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> []) 1 2
 -- True
 -- >>> isConnected (1,4) (\x -> case x of 1 -> [2]; 2 -> [1]; 3 -> [4]; 4 -> [3]; _ -> []) 1 3
 -- False
-{-# INLINE isConnected #-}
+{-# INLINABLE isConnected #-}
 isConnected :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> a -> a -> Bool
 isConnected bnds getNext u v
   | not (inRange bnds u) || not (inRange bnds v) = False
-  | u == v = True
-  | otherwise = runST $ do
-      visited <- newArray bnds False :: ST s (STUArray s a Bool)
-      found <- newSTRef False
+  | otherwise = reach bnds getNext [u] ! v
 
-      let go curr = do
-            when (curr == v) $ writeSTRef found True
-            seen <- readArray visited curr
-            foundFlag <- readSTRef found
-            when (not seen && not foundFlag) $ do
-              writeArray visited curr True
-              mapM_ go (filter (inRange bnds) (getNext curr))
-
-      go u
-      readSTRef found
-
--- =============================================================================
--- Array版（便利関数）
--- =============================================================================
-
--- | Array版：連結成分数（DFS）
+-- | Array 版: 連結成分数
 --
--- >>> countComponentsArrayDFS (buildG2 (1,4) [(1,2),(3,4)])
+-- >>> countComponentsArray (buildG2 (1,4) [(1,2),(3,4)])
 -- 2
-{-# INLINE countComponentsArrayDFS #-}
-countComponentsArrayDFS :: forall a. (Ix a) => Array a [a] -> Int
-countComponentsArrayDFS graph =
-  let bnds' = bounds graph
-      getNext v = graph ! v
-   in countComponentsDFS bnds' getNext
+{-# INLINE countComponentsArray #-}
+countComponentsArray :: forall a. (Ix a) => Array a [a] -> Int
+countComponentsArray graph = countComponents (bounds graph) (graph !)
 
--- | Array版：連結成分数（BFS）
---
--- >>> countComponentsArrayBFS (buildG2 (1,4) [(1,2),(3,4)])
--- 2
-{-# INLINE countComponentsArrayBFS #-}
-countComponentsArrayBFS :: forall a. (Ix a) => Array a [a] -> Int
-countComponentsArrayBFS graph =
-  let bnds' = bounds graph
-      getNext v = graph ! v
-   in countComponentsBFS bnds' getNext
-
--- | Array版：連結成分リスト
+-- | Array 版: 連結成分リスト
 --
 -- >>> map length $ getComponentsArray (buildG2 (1,4) [(1,2),(3,4)])
 -- [2,2]
 {-# INLINE getComponentsArray #-}
 getComponentsArray :: forall a. (Ix a) => Array a [a] -> [[a]]
-getComponentsArray graph =
-  let bnds' = bounds graph
-      getNext v = graph ! v
-   in getComponentsDFS bnds' getNext
+getComponentsArray graph = getComponents (bounds graph) (graph !)
 
 -- =============================================================================
 -- グリッド系（汎用化版）
@@ -915,79 +591,22 @@ getNextMoves n m (r, c) =
       inRange (1, n) nc
   ]
 
--- | グリッド版: 特定文字の連結成分数（DFS）
+-- | グリッド版: 特定文字 targetChar のマスの連結成分数。
+-- getNext は bounds 内で、かつ targetChar のマスだけを返すこと（壁が 1 種類なら getNextGrid4 grid 壁の文字）。
 --
 -- >>> import Data.Array.Unboxed (listArray)
 -- >>> let g = listArray ((0,0),(1,3)) ".#.#.#.#" :: UArray (Int,Int) Char
--- >>> countGridComponentsDFS g '.' (\_ -> [])
+-- >>> countGridComponents g '.' (\_ -> [])
 -- 4
-{-# INLINE countGridComponentsDFS #-}
-countGridComponentsDFS :: forall a. (Ix a) => UArray a Char -> Char -> (a -> [a]) -> Int
-countGridComponentsDFS grid targetChar getNext = runST $ do
-  let bnds' = bounds grid
-  visited <- newArray bnds' False :: ST s (STUArray s a Bool)
-  count <- newSTRef 0
-
-  let targetPositions = [pos | pos <- range bnds', grid ! pos == targetChar]
-
-  let go v = do
-        seen <- readArray visited v
-        unless seen $ do
-          writeArray visited v True
-          mapM_ go (getNext v)
-
-  forM_ targetPositions $ \pos -> do
-    seen <- readArray visited pos
-    unless seen $ do
-      modifySTRef' count (+ 1)
-      go pos
-
-  readSTRef count
-
--- | グリッド版: 特定文字の連結成分数（BFS）
---
--- >>> import Data.Array.Unboxed (listArray)
--- >>> let g = listArray ((0,0),(1,3)) ".#.#.#.#" :: UArray (Int,Int) Char
--- >>> countGridComponentsBFS g '.' (\_ -> [])
--- 4
-{-# INLINE countGridComponentsBFS #-}
-countGridComponentsBFS :: forall a. (Ix a) => UArray a Char -> Char -> (a -> [a]) -> Int
-countGridComponentsBFS grid targetChar getNext = runST $ do
-  let bnds' = bounds grid
-  visited <- newArray bnds' False :: ST s (STUArray s a Bool)
-  count <- newSTRef 0
-
-  let targetPositions = [pos | pos <- range bnds', grid ! pos == targetChar]
-
-  let go startV = do
-        queue <- newSTRef (Seq.singleton startV)
-        writeArray visited startV True
-
-        let loop = do
-              q <- readSTRef queue
-              case Seq.viewl q of
-                Seq.EmptyL -> return ()
-                v Seq.:< rest -> do
-                  writeSTRef queue rest
-                  neighbors <-
-                    filterM
-                      ( \u -> do
-                          seen <- readArray visited u
-                          return (not seen)
-                      )
-                      (getNext v)
-                  mapM_ (\u -> writeArray visited u True) neighbors
-                  modifySTRef' queue (Seq.>< Seq.fromList neighbors)
-                  loop
-        loop
-
-  forM_ targetPositions $ \pos -> do
-    seen <- readArray visited pos
-    unless seen $ do
-      modifySTRef' count (+ 1)
-      go pos
-
-  readSTRef count
+-- >>> let h = listArray ((0,0),(1,2)) "..#.#." :: UArray (Int,Int) Char
+-- >>> countGridComponents h '.' (getNextGrid4 h '#')
+-- 2
+{-# INLINABLE countGridComponents #-}
+countGridComponents :: forall a. (Ix a) => UArray a Char -> Char -> (a -> [a]) -> Int
+countGridComponents grid targetChar getNext = runST $ do
+  visited <- newArray (bounds grid) False :: ST s (STUArray s a Bool)
+  let targets = [pos | pos <- range (bounds grid), grid ! pos == targetChar]
+  length . filter (not . null) <$> mapM (\pos -> reachM getNext visited [pos]) targets
 
 printIntGrid :: (Show e, IArray a e, Ix v) => a (v, Int) e -> IO ()
 printIntGrid grid = traverse_ (putStrLn . unwords . map show) $ chunksOf w (elems grid)
@@ -1056,7 +675,7 @@ dirsLRUD = [(U, (-1, 0)), (D, (1, 0)), (L, (0, -1)), (R, (0, 1))]
 countGridIslands :: forall a. (Ix a) => UArray a Char -> (a -> [a]) -> Int
 countGridIslands grid getNext =
   let bnds' = bounds grid
-   in countComponentsDFS bnds' getNext
+   in countComponents bnds' getNext
 
 -- =============================================================================
 -- 強連結成分分解 (SCC) — Kosaraju のアルゴリズム
@@ -1260,7 +879,7 @@ treeDiameter graph = (d, (u, v))
   where
     bnds = bounds graph
     farthest s =
-      let dist = bfs bnds (graph !) s
+      let dist = bfsDist bnds (graph !) [s]
           unreached = length (filter (< 0) (elems dist))
        in if unreached > 0
             then

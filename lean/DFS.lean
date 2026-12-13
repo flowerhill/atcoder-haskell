@@ -1,21 +1,21 @@
 /-!
-# `Graph.hs` の `dfsReachMultiM` の正しさの証明
+# `Graph.hs` の `reachM` の正しさの証明
 
-Haskell の実装（`src/Graph.hs` の `dfsReachMultiM`）を純粋関数としてそのまま写し、次を証明する。
+Haskell の実装（`src/Graph.hs` の `reachM`）を純粋関数としてそのまま写し、次を証明する。
 
 * 停止性: ループは必ず終わる。
 * `dfs_visited_iff`: 終了後の visited は「元から True の頂点」∪「元の visited を通らずに
   始点から到達できる頂点」にちょうど等しい。
 * `dfs_new_iff` / `dfs_new_nodup`: 戻り値は「今回新たに True にした頂点」ちょうどで、重複がない。
 
-`dfsReach` / `dfsReachMulti` は visited の初期値が全部 False の特殊ケース（`dfsReach_iff`）。
+`reach` は visited の初期値が全部 False の特殊ケース（`reach_iff`）。
 
 Mathlib は使わず、Lean 本体だけで証明している。
 
 ## Haskell との対応
 
 ```haskell
-dfsReachMultiM getNext visited = go []
+reachM getNext visited = go []
   where
     go acc [] = return acc
     go acc (v : st) =
@@ -129,13 +129,13 @@ decreasing_by
 /-- 初期状態: visited は呼び出し側から渡された `V0`、スタックは始点リスト。 -/
 def init (V0 : Nat → Bool) (starts : List Nat) : St := { vis := V0, stack := starts, acc := [] }
 
-/-- `dfsReachMultiM`: 終了後の visited と、戻り値（新たに True にした頂点）。 -/
-def dfsReachMultiM (V0 : Nat → Bool) (starts : List Nat) : (Nat → Bool) × List Nat :=
+/-- `reachM`: 終了後の visited と、戻り値（新たに True にした頂点）。 -/
+def reachM (V0 : Nat → Bool) (starts : List Nat) : (Nat → Bool) × List Nat :=
   let s := loop n adj (init V0 starts)
   (s.vis, s.acc)
 
-/-- `dfsReachMulti`（visited の初期値が全部 False）。 -/
-def dfsReach (starts : List Nat) : Nat → Bool := (dfsReachMultiM n adj (fun _ => false) starts).1
+/-- `reach`（visited の初期値が全部 False）。 -/
+def reach (starts : List Nat) : Nat → Bool := (reachM n adj (fun _ => false) starts).1
 
 end Defs
 
@@ -297,7 +297,7 @@ theorem complete {s : St} (hI : Inv n adj V0 starts s) (hs : s.stack = []) :
 
 /-- 終了後の visited = 元の visited ∪ 到達集合。 -/
 theorem dfs_visited_iff (v : Nat) :
-    (dfsReachMultiM n adj V0 starts).1 v = true ↔ V0 v = true ∨ Reach n adj V0 starts v := by
+    (reachM n adj V0 starts).1 v = true ↔ V0 v = true ∨ Reach n adj V0 starts v := by
   obtain ⟨hI, hs⟩ := loop_spec (init V0 starts) (init_inv (n := n) (adj := adj))
   constructor
   · exact hI.sound v
@@ -307,7 +307,7 @@ theorem dfs_visited_iff (v : Nat) :
 
 /-- 戻り値 = 今回新たに到達した頂点。 -/
 theorem dfs_new_iff (v : Nat) :
-    v ∈ (dfsReachMultiM n adj V0 starts).2 ↔ Reach n adj V0 starts v := by
+    v ∈ (reachM n adj V0 starts).2 ↔ Reach n adj V0 starts v := by
   obtain ⟨hI, hs⟩ := loop_spec (init V0 starts) (init_inv (n := n) (adj := adj))
   show v ∈ (loop n adj (init V0 starts)).acc ↔ _
   rw [hI.accMem]
@@ -320,13 +320,13 @@ theorem dfs_new_iff (v : Nat) :
     exact ⟨complete hI hs h, h.unvisited⟩
 
 /-- 戻り値に重複はない。 -/
-theorem dfs_new_nodup : (dfsReachMultiM n adj V0 starts).2.Nodup :=
+theorem dfs_new_nodup : (reachM n adj V0 starts).2.Nodup :=
   (loop_spec (init V0 starts) (init_inv (n := n) (adj := adj))).1.accNodup
 
-/-- `dfsReach` / `dfsReachMulti`: True ⇔ 始点から到達可能。 -/
-theorem dfsReach_iff (v : Nat) :
-    dfsReach n adj starts v = true ↔ Reach n adj (fun _ => false) starts v := by
-  unfold dfsReach
+/-- `reach`: True ⇔ 始点から到達可能。 -/
+theorem reach_iff (v : Nat) :
+    reach n adj starts v = true ↔ Reach n adj (fun _ => false) starts v := by
+  unfold reach
   rw [dfs_visited_iff]
   simp
 
@@ -334,19 +334,19 @@ end Proofs
 
 /-! ## 実行例（Graph.hs の doctest と同じ入力） -/
 
--- >>> dfsReach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) 1 ! 3  ==>  True
-#guard dfsReach 5 (fun x => match x with | 1 => [2, 3] | _ => []) [1] 3 == true
--- >>> dfsReach (1,4) (\x -> case x of 1 -> [2]; 2 -> []; _ -> []) 1 ! 4  ==>  False
-#guard dfsReach 5 (fun x => match x with | 1 => [2] | _ => []) [1] 4 == false
+-- >>> reach (1,4) (\x -> case x of 1 -> [2,3]; 2 -> []; 3 -> []; _ -> []) [1] ! 3  ==>  True
+#guard reach 5 (fun x => match x with | 1 => [2, 3] | _ => []) [1] 3 == true
+-- >>> reach (1,4) (\x -> case x of 1 -> [2]; 2 -> []; _ -> []) [1] ! 4  ==>  False
+#guard reach 5 (fun x => match x with | 1 => [2] | _ => []) [1] 4 == false
 
-/-- visited を共有して複数回呼ぶ（`mapM (dfsReachMultiM g vis) qs`）。 -/
+/-- visited を共有して複数回呼ぶ（`mapM (reachM g vis) qs`）。 -/
 def runQueries (n : Nat) (adj : Nat → List Nat) (qs : List (List Nat)) : List (List Nat) :=
   (qs.foldl (fun (vis, out) q =>
-    let r := dfsReachMultiM n adj vis q
+    let r := reachM n adj vis q
     (r.1, out ++ [r.2])) ((fun _ => false : Nat → Bool), [])).2
 
 -- >>> let g x = case x of 1 -> [2]; 2 -> [3]; 4 -> [3]; _ -> []
--- >>> mapM (dfsReachMultiM g vis) [[3], [1], [4], [2]]  ==>  [[3],[2,1],[4],[]]
+-- >>> mapM (reachM g vis) [[3], [1], [4], [2]]  ==>  [[3],[2,1],[4],[]]
 #guard runQueries 5 (fun x => match x with | 1 => [2] | 2 => [3] | 4 => [3] | _ => [])
   [[3], [1], [4], [2]] == [[3], [2, 1], [4], []]
 

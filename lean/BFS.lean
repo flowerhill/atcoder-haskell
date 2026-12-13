@@ -1,11 +1,11 @@
 /-!
-# `Graph.hs` の `bfsMulti` の正しさの証明
+# `Graph.hs` の `bfsDist` の正しさの証明
 
-Haskell の実装（`src/Graph.hs` の `bfsMulti`、`bfs` は始点 1 個の場合）を
+Haskell の実装（`src/Graph.hs` の `bfsDist`）を
 純粋関数としてそのまま写し、次を証明する。
 
 * 停止性: ループは必ず終わる（整礎再帰で定義しているので、Lean が停止を検査している）。
-* 正しさ: 結果 `bfs n adj starts v` は
+* 正しさ: 結果 `bfsDist n adj starts v` は
   - `some d` ならば `d` は始点集合から `v` への最短距離、
   - `none`（Haskell では `-1`）ならば `v` は到達不能。
 
@@ -184,8 +184,8 @@ decreasing_by exact visit_decreases n adj s _ _ ‹_›
 def init (starts : List Nat) : St :=
   { dist := fun v => if v ∈ starts then some 0 else none, q := starts }
 
-/-- `bfsMulti (0, n - 1) adj starts` に相当する。 -/
-def bfs (starts : List Nat) : Nat → Option Nat := (loop n adj (init starts)).dist
+/-- `bfsDist (0, n - 1) adj starts` に相当する。 -/
+def bfsDist (starts : List Nat) : Nat → Option Nat := (loop n adj (init starts)).dist
 
 end Defs
 
@@ -345,13 +345,13 @@ decreasing_by exact visit_decreases n adj s _ _ ‹_›
 
 /-- 結果が `some d` であることと、`d` が最短距離であることは同値。 -/
 theorem bfs_some_iff (v d : Nat) :
-    bfs n adj starts v = some d ↔ IsShortest n adj starts v d := by
+    bfsDist n adj starts v = some d ↔ IsShortest n adj starts v d := by
   obtain ⟨hI, hq⟩ := loop_spec (init starts) (init_inv (n := n) (adj := adj) (starts := starts))
   constructor
   · exact hI.exact v d
   · intro hs
     have hne := reach_assigned hI hs.1 (by simp [hq])
-    unfold bfs
+    unfold bfsDist
     cases hv : (loop n adj (init starts)).dist v with
     | none => exact absurd hv hne
     | some d' =>
@@ -363,13 +363,13 @@ theorem bfs_some_iff (v d : Nat) :
 
 /-- 結果が `none`（Haskell では `-1`）であることと、到達不能であることは同値。 -/
 theorem bfs_none_iff (v : Nat) :
-    bfs n adj starts v = none ↔ ∀ k, ¬ Walk n adj starts k v := by
+    bfsDist n adj starts v = none ↔ ∀ k, ¬ Walk n adj starts k v := by
   obtain ⟨hI, hq⟩ := loop_spec (init starts) (init_inv (n := n) (adj := adj) (starts := starts))
   constructor
   · intro hv k hw
     exact reach_assigned hI hw (by simp [hq]) hv
   · intro hno
-    unfold bfs
+    unfold bfsDist
     cases hv : (loop n adj (init starts)).dist v with
     | none => rfl
     | some d => exact absurd (hI.exact v d hv).1 (hno d)
@@ -378,11 +378,11 @@ end Proofs
 
 /-! ## 実行例（Graph.hs の doctest と同じ入力） -/
 
--- >>> bfs (1,4) (\x -> case x of 1 -> [2]; 2 -> [3]; 3 -> [4]; _ -> []) 1 ! 4  ==>  3
-#guard bfs 5 (fun x => match x with | 1 => [2] | 2 => [3] | 3 => [4] | _ => []) [1] 4 == some 3
--- >>> bfs (1,4) (\x -> []) 1 ! 4  ==>  -1
-#guard bfs 5 (fun _ => []) [1] 4 == none
--- >>> bfsMulti (1,4) (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) [1,3] ! 4  ==>  1
-#guard bfs 5 (fun x => match x with | 1 => [2] | 3 => [4] | _ => []) [1, 3] 4 == some 1
+-- >>> bfsDist (1,4) (\x -> case x of 1 -> [2]; 2 -> [3]; 3 -> [4]; _ -> []) [1] ! 4  ==>  3
+#guard bfsDist 5 (fun x => match x with | 1 => [2] | 2 => [3] | 3 => [4] | _ => []) [1] 4 == some 3
+-- >>> bfsDist (1,4) (\x -> []) [1] ! 4  ==>  -1
+#guard bfsDist 5 (fun _ => []) [1] 4 == none
+-- >>> bfsDist (1,4) (\x -> case x of 1 -> [2]; 3 -> [4]; _ -> []) [1,3] ! 4  ==>  1
+#guard bfsDist 5 (fun x => match x with | 1 => [2] | 3 => [4] | _ => []) [1, 3] 4 == some 1
 
 end BFS
