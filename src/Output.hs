@@ -10,9 +10,32 @@ import Numeric (showFFloat)
 
 {-- 標準出力 --}
 
+-- | Bool を "Yes"/"No" に変える
+--
+-- >>> yn True
+-- "Yes"
+-- >>> yn False
+-- "No"
+yn :: Bool -> String
+yn = bool "No" "Yes"
+
 -- | Bool を "Yes"/"No" として標準出力する
+--
+-- >>> printYn True
+-- Yes
 printYn :: Bool -> IO ()
-printYn f = putStrLn $ bool "No" "Yes" f
+printYn = putStrLn . yn
+
+-- | Bool のリストを 1 要素 1 行の "Yes"/"No" で標準出力する。
+-- クエリごとに Yes/No を答える問題向け。printYn の繰り返しを避けて 1 回の putStr にまとめる。
+--
+-- >>> printYns [True, False, True]
+-- Yes
+-- No
+-- Yes
+-- >>> printYns []
+printYns :: [Bool] -> IO ()
+printYns = putStr . unlines . map yn
 
 -- | リストを空白区切りで1行標準出力する
 printList :: (Show a) => [a] -> IO ()
