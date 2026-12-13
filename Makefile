@@ -2,24 +2,23 @@ PROJECT_NAME = my-contest
 EXEC = main
 SOURCE = app/Main.hs
 
+# デバッグ出力（src/Debug.hs の dbg）は実行時の環境変数 DEBUG で切り替える。
+# ビルド設定（最適化・ghc-options）は cabal.project.local にまとめてあり、
+# どのコマンドも同じ設定でビルドする（設定を分けると古いライブラリが使われることがある）。
 DEBUG ?= 0
 ifeq ($(DEBUG), 1)
-    DEBUG_FLAGS = -DDEBUG -fforce-recomp
     BUILD_TYPE = debug
 else
-    DEBUG_FLAGS =
     BUILD_TYPE = release
 endif
-
-BASE_GHC_OPTIONS = -O2 -Wall -threaded -rtsopts -with-rtsopts=-N -funbox-strict-fields -fexcess-precision
 
 BUNDLE = dist/Submit.hs
 
 build:
-	cabal build --enable-optimization=2 --ghc-options="$(BASE_GHC_OPTIONS)"
+	cabal build
 
-build-debug:
-	cabal build --enable-optimization=2 --ghc-options="$(BASE_GHC_OPTIONS) $(DEBUG_FLAGS)"
+# ビルドは build と同じ。デバッグ出力は実行時に DEBUG=1 を渡して有効にする。
+build-debug: build
 
 build-quiet:
 	@cabal build > /dev/null 2>&1
@@ -33,18 +32,17 @@ test-bundle: test bundle
 unit-test:
 	cabal test
 
-test-debug:
+test-debug: build-quiet
 	@echo "Running tests in debug mode..."
-	$(MAKE) build-debug DEBUG=1
-	oj test -c "cabal run main"
+	DEBUG=1 oj test -c "cabal run main"
 
 test-case:
 ifndef CASE
 	$(error CASE is not set. Usage: make test-case CASE=1)
 endif
 	@echo "Running debug test with sample-$(CASE)..."
-	$(MAKE) build-debug DEBUG=1
-	cabal run main < test/sample-$(CASE).in
+	$(MAKE) build
+	DEBUG=1 cabal run main < test/sample-$(CASE).in
 
 test-all: test doctest
 	@echo "✓ All tests passed!"
@@ -86,16 +84,16 @@ bundle: gen-bundle format verify-bundle
 
 show-debug-info:
 	@echo "DEBUG: $(DEBUG)"
-	@echo "DEBUG_FLAGS: $(DEBUG_FLAGS)"
 	@echo "BUILD_TYPE: $(BUILD_TYPE)"
-	@echo "GHC_OPTIONS: $(BASE_GHC_OPTIONS) $(DEBUG_FLAGS)"
+	@echo "ビルド設定 (cabal.project.local):"
+	@grep -vE '^\s*(--|$$)' cabal.project.local
 
 help:
 	@echo "Available targets:"
 	@echo ""
 	@echo " Build:"
 	@echo "  build              - Build release version"
-	@echo "  build-debug        - Build debug version"
+	@echo "  build-debug        - Same as build (debug output: DEBUG=1 at run time)"
 	@echo "  deps               - Install dependencies only"
 	@echo ""
 	@echo " Test:"

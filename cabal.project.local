@@ -1,2 +1,11 @@
 ignore-project: False
 with-compiler: ghc-9.8.4
+
+-- ビルド設定はここ 1 か所にまとめる。
+-- Makefile のコマンドごとに --enable-optimization や --ghc-options を変えると、
+-- cabal はビルド結果を設定ごとの別ディレクトリに置くのにライブラリの登録先は共有するため、
+-- make bundle の後に make build すると Main が古いライブラリに対してコンパイルされることがある。
+optimization: 2
+
+package atcoder-haskell
+  ghc-options: -funbox-strict-fields -fexcess-precision
