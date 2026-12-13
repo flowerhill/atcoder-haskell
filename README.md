@@ -21,11 +21,20 @@ acc config default-template atcoder-haskell
 ### Nix + direnv で環境構築
 
 GHC 9.8.4 / cabal / haskell-language-server / doctest / oj / nodejs（acc 用）は同梱の `flake.nix` で一括管理できる。
-コンテスト用ルートディレクトリ（`acc new` を実行する場所）に、このテンプレートの flake を直接使う `.envrc` を置いて direnv を許可する:
+コンテスト用ルートディレクトリ（`acc new` を実行する場所）に、このテンプレートの flake を直接使う `.envrc` を置いて direnv を許可する。
+
+あらかじめ、テンプレートの場所を環境変数 `ATCODER_HASKELL_TEMPLATE` に入れておく（`~/.zshenv` など、公開しないファイルに書く。シェルの起動のたびに acc を呼ばないよう、絶対パスで書く）:
+
+```bash
+# acc config-dir が表示するディレクトリの下の atcoder-haskell を書く
+export ATCODER_HASKELL_TEMPLATE="<acc config-dir の出力>/atcoder-haskell"
+```
+
+そのうえで:
 
 ```bash
 cat > ~/dev/atcoder/.envrc <<'ENVRC'   # ルートは例
-use flake $ATCODER_HASKELL_TEMPLATE
+use flake "$ATCODER_HASKELL_TEMPLATE"
 source_env_if_exists .envrc.local
 ENVRC
 direnv allow ~/dev/atcoder
