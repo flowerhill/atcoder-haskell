@@ -13,7 +13,7 @@ description: Haskell で AtCoder の競技プログラミング問題を解く�
 
 ## 0. 問題ディレクトリと template の場所
 
-- 問題ディレクトリは `~/dev/atcoder/<コンテストID>/<問題ラベル>`（例: ABC435 D → `~/dev/atcoder/abc435/d`）。`acc new` が template をコピーして作る。
+- 問題ディレクトリは `$ATCODER_HASKELL_ROOT/<コンテストID>/<問題ラベル>`（例: ABC435 D → `$ATCODER_HASKELL_ROOT/abc435/d`）。`$ATCODER_HASKELL_ROOT` で `acc new` を実行すると、template をコピーして作られる。場所は `echo $ATCODER_HASKELL_ROOT` で確かめる。
 - template（共通ライブラリの原本、git 管理）は環境変数 `$ATCODER_HASKELL_TEMPLATE` の場所（`echo $ATCODER_HASKELL_TEMPLATE` で確かめる。未設定なら `acc config-dir` の下の `atcoder-haskell`）。
 - 会話を始めたディレクトリが別の場所（Rust のリポジトリなど）でも、**まず問題ディレクトリを探して読む**。存在しなければ、template を使わない単独のコードを書き始めず、ユーザーに `acc new <コンテストID>` で作ってもらうよう頼む。
 

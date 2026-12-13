@@ -56,7 +56,7 @@
               # SDKROOT は残すので C のコンパイル/リンクは nix の SDK のままで壊れない。
               unset DEVELOPER_DIR
 
-              # $PWD は direnv なら .envrc のあるディレクトリ（例: ~/dev/atcoder）。
+              # $PWD は direnv なら .envrc のあるディレクトリ（コンテスト用ルート）。
               export NPM_CONFIG_PREFIX="$PWD/.direnv/npm-global"
               export PATH="$NPM_CONFIG_PREFIX/bin:$PATH"
             '';
