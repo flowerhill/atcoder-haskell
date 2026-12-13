@@ -1,5 +1,5 @@
 // -*- mode: Bluespec; -*-
-// Graph.hs の reachM の仕様。
+// Graph.hs の dfsReachM の仕様。
 // reach は「visited の初期値が全て False」の特殊ケース。
 //
 // 1 ステップ = スタック先頭を 1 個取り出す処理:
@@ -9,11 +9,11 @@ module dfs {
 
   var adj: Adj
   var starts: List[int]
-  // 呼び出し前に既に True だった頂点（reachM で visited を共有するケース）
+  // 呼び出し前に既に True だった頂点（dfsReachM で visited を共有するケース）
   var visited0: Set[int]
   var visited: Set[int]
   var stack: List[int]
-  // 今回新たに True にした頂点（reachM の戻り値）
+  // 今回新たに True にした頂点（dfsReachM の戻り値）
   var acc: List[int]
 
   action init = {

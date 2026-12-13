@@ -97,7 +97,7 @@ buildGW2 bnds edges = accumArray (flip (:)) [] bnds edges'
 -- 【選び方】BFS か DFS かではなく、「何を求めたいか」で選ぶ。始点は常にリストで渡す。
 --
 --   到達できるか（Bool）
---     訪問済みをクエリ間で持ち越したい   → reachM（visited 配列を呼び出し側が持つ）
+--     訪問済みをクエリ間で持ち越したい   → dfsReachM（visited 配列を呼び出し側が持つ）
 --     頂点に bounds がある               → reach
 --     bounds が作れない（盤面状態など）  → reachSet
 --   最短距離
@@ -106,7 +106,7 @@ buildGW2 bnds edges = accumArray (flip (:)) [] bnds edges'
 --     1 本だけ → bfsRestorePath / 全頂点ぶん → bfsParent + pathToRoot / DFS 木の経路 → dfsTree
 --   連結成分 → countComponents / getComponents ほか（下の「連結成分関数」）
 --
--- 到達判定の本体は reachM の 1 つだけで、reach と連結成分系はそれを runST で包んでいる。
+-- 到達判定の本体は dfsReachM の 1 つだけで、reach と連結成分系はそれを runST で包んでいる。
 -- 到達判定は訪問順が結果に影響しないので、BFS 版と DFS 版を分けていない。
 --
 -- 【INLINE ではなく INLINABLE にしている関数について】
@@ -135,11 +135,11 @@ buildGW2 bnds edges = accumArray (flip (:)) [] bnds edges'
 -- >>> import Data.Array.IO (IOUArray, newArray)
 -- >>> let g x = case x of 1 -> [2]; 2 -> [3]; 4 -> [3]; _ -> []
 -- >>> vis <- newArray (1, 4) False :: IO (IOUArray Int Bool)
--- >>> mapM (reachM g vis) [[3], [1], [4], [2]]
+-- >>> mapM (dfsReachM g vis) [[3], [1], [4], [2]]
 -- [[3],[2,1],[4],[]]
-{-# INLINE reachM #-}
-reachM :: (MArray a Bool m, Ix i) => (i -> [i]) -> a i Bool -> [i] -> m [i]
-reachM getNext visited = go []
+{-# INLINE dfsReachM #-}
+dfsReachM :: (MArray a Bool m, Ix i) => (i -> [i]) -> a i Bool -> [i] -> m [i]
+dfsReachM getNext visited = go []
   where
     go acc [] = return acc
     go acc (v : st) =
@@ -164,7 +164,7 @@ reachM getNext visited = go []
 reach :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [a] -> UArray a Bool
 reach bnds getNext starts = runSTUArray $ do
   visited <- newArray bnds False
-  _ <- reachM (filter (inRange bnds) . getNext) visited starts
+  _ <- dfsReachM (filter (inRange bnds) . getNext) visited starts
   return visited
 
 -- | 到達集合（immutable, 複数始点）。初期 visited を渡せる。
@@ -398,7 +398,7 @@ dfsTree bnds getNext initNodes = runSTArray do
 -- 連結成分関数
 -- =============================================================================
 --
--- どれも reachM で visited を共有しながら、まだ塗られていない頂点を始点に塗っていく。
+-- どれも dfsReachM で visited を共有しながら、まだ塗られていない頂点を始点に塗っていく。
 -- 無向グラフ（buildG2 など、辺を両向きに持つもの）で使う。
 
 -- | 連結成分の個数。O(V + E)。
@@ -422,7 +422,7 @@ countComponents bnds getNext = length (getComponents bnds getNext)
 getComponents :: forall a. (Ix a) => (a, a) -> (a -> [a]) -> [[a]]
 getComponents bnds getNext = runST $ do
   visited <- newArray bnds False :: ST s (STUArray s a Bool)
-  filter (not . null) <$> mapM (\v -> reachM next visited [v]) (range bnds)
+  filter (not . null) <$> mapM (\v -> dfsReachM next visited [v]) (range bnds)
   where
     next = filter (inRange bnds) . getNext
 
@@ -606,7 +606,7 @@ countGridComponents :: forall a. (Ix a) => UArray a Char -> Char -> (a -> [a]) -
 countGridComponents grid targetChar getNext = runST $ do
   visited <- newArray (bounds grid) False :: ST s (STUArray s a Bool)
   let targets = [pos | pos <- range (bounds grid), grid ! pos == targetChar]
-  length . filter (not . null) <$> mapM (\pos -> reachM getNext visited [pos]) targets
+  length . filter (not . null) <$> mapM (\pos -> dfsReachM getNext visited [pos]) targets
 
 printIntGrid :: (Show e, IArray a e, Ix v) => a (v, Int) e -> IO ()
 printIntGrid grid = traverse_ (putStrLn . unwords . map show) $ chunksOf w (elems grid)
