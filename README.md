@@ -20,15 +20,22 @@ acc config default-template atcoder-haskell
 
 ### Nix + direnv で環境構築
 
-GHC 9.8.4 / cabal / haskell-language-server / oj は同梱の `flake.nix` で一括管理できる。
-`flake.nix` / `flake.lock` / `.envrc` をコンテスト用ルートディレクトリ（`acc new` を実行する場所）にコピーして direnv を許可する:
+GHC 9.8.4 / cabal / haskell-language-server / doctest / oj / nodejs（acc 用）は同梱の `flake.nix` で一括管理できる。
+コンテスト用ルートディレクトリ（`acc new` を実行する場所）に、このテンプレートの flake を直接使う `.envrc` を置いて direnv を許可する:
 
 ```bash
-cp flake.nix flake.lock .envrc ~/dev/atcoder/   # ルートは例
+cat > ~/dev/atcoder/.envrc <<'ENVRC'   # ルートは例
+use flake $ATCODER_HASKELL_TEMPLATE
+source_env_if_exists .envrc.local
+ENVRC
 direnv allow ~/dev/atcoder
 ```
 
-direnv は親ディレクトリの `.envrc` を遡って見つけるため、ルート 1 か所に置けば配下の全タスクディレクトリで環境が自動で有効になる。この理由から、これらのファイルは意図的に `template.json` の `static` に含めていない（各タスクへはコピーされない）。
+direnv は親ディレクトリの `.envrc` を遡って見つけるため、ルート 1 か所に置けば配下の全タスクディレクトリで環境が自動で有効になる。このため `flake.nix` / `.envrc` は `template.json` の `static` に含めていない（各タスクへはコピーされない）。
+
+`flake.nix` をルートへコピーしないこと。Nix は flake を評価する前に flake のあるディレクトリを `/nix/store` にコピーし、git 管理外のディレクトリでは中身すべて（各タスクの `dist-newstyle/` も含む）が対象になる。テンプレートは git 管理なので、追跡しているファイルだけで済む。flake の変更もテンプレート 1 か所で全タスクに反映される。
+
+acc は `npm install -g atcoder-cli` で入れる。インストール先はルートの `.direnv/npm-global`（`flake.nix` の shellHook で設定）。
 
 個人用の環境変数は同じ場所に `.envrc.local` を作って書く（`.envrc` が自動で読み込む。git には含めない）。Nix を使わない場合は ghcup 等で GHC 9.8.4 / cabal を用意してもよい。
 

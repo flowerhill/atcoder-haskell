@@ -39,9 +39,26 @@
               # lean/ の証明用。nixpkgs の lean4 はバージョンが古いので elan を入れ、
               # lean/lean-toolchain で固定したバージョンを elan に取らせる。
               pkgs.elan
+              # acc (atcoder-cli) 用。/nix/store は read-only なので
+              # npm のグローバルインストール先は .direnv 配下に retarget する。
+              pkgs.nodejs
             ];
             shellHook = ''
-              export PATH=${ojEnv}/bin:$PATH
+              # Nix の PATH は packages で指定したものだけになり、
+              # /usr/bin ごと消えて git 等のシステムツールが見えなくなるため末尾に足し戻す。
+              export PATH=${ojEnv}/bin:$PATH:/usr/bin:/bin
+
+              # darwin の stdenv は DEVELOPER_DIR を nix の apple-sdk に向ける。
+              # macOS の /usr/bin/git は実体ではなく xcrun 経由のシムなので、
+              # git を含まない nix の SDK を指されると
+              #   error: tool 'git' not found
+              # になり magit 等が全滅する。Apple の Xcode を見に行かせる。
+              # SDKROOT は残すので C のコンパイル/リンクは nix の SDK のままで壊れない。
+              unset DEVELOPER_DIR
+
+              # $PWD は direnv なら .envrc のあるディレクトリ（例: ~/dev/atcoder）。
+              export NPM_CONFIG_PREFIX="$PWD/.direnv/npm-global"
+              export PATH="$NPM_CONFIG_PREFIX/bin:$PATH"
             '';
           };
         });
